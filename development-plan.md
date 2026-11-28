@@ -763,7 +763,7 @@ In this order:
 
 ## Stage 4: Authentication
 
-**Goal:** AU-1 to AU-6 (AD-5), with the pool settings in AD-26 to AD-30.
+**Goal:** AU-1 to AU-6 (AD-5), with the pool settings in AD-26 to AD-31.
 
 Stage 4 creates the sign-in service only: the API stays unauthenticated until Stage 5, and AU-1
 (nothing but the sign-in page without signing in) is enforced by the SPA. The placeholder page
@@ -772,14 +772,16 @@ exists.
 
 **Before this stage.**
 
-- **Confirm the Cognito domain prefix (DN-21).** It is part of every redirect URL below, so it
-  must be settled before the Google and Facebook set-up. This stage writes it as `<prefix>`;
-  the example used is `takeoff-<env>-<account>` (`takeoff-dev-303770518256` in dev).
+- **Check the Cognito domain prefix is free.** It is `pf-takeoff-<env>` (AD-31), so
+  `pf-takeoff-dev` in dev, and is part of every redirect URL below. Check before the Google and
+  Facebook set-up, for all three environments:
+  `Resolve-DnsName pf-takeoff-<env>.auth.eu-west-2.amazoncognito.com -Type A` fails with
+  `DNS name does not exist` if the prefix is free. This doesn't reserve it.
 - **Confirm the callback and sign-out paths** (`/auth/callback` and `/`, see the SPA client
   below) with the front-end team.
 - **Google and Facebook set-up for dev (outside AWS, AD-29)**, owned by an organisation account
   with a second admin. Each client or app allows dev's Cognito redirect URL,
-  `https://<prefix>.auth.eu-west-2.amazoncognito.com/oauth2/idpresponse` (the prefix is set in
+  `https://pf-takeoff-dev.auth.eu-west-2.amazoncognito.com/oauth2/idpresponse` (the prefix is set in
   config, so this can be done before the deploy):
   - **Google:** the `Take-off non-prod` Google Cloud project, with its OAuth consent screen left
     in *Testing*, `amazoncognito.com` added to its **Authorized domains**, and the people who
@@ -789,7 +791,7 @@ exists.
   - **Facebook:** the Take-off prod app (created now but not made Live; Live mode is a Stage 14
     task), and a test app for dev linked to it. A test app copies the prod app's settings only
     when it is created, so set these **on the dev test app itself**: add the **Facebook Login**
-    product, set **App Domains** to `<prefix>.auth.eu-west-2.amazoncognito.com`, and add the
+    product, set **App Domains** to `pf-takeoff-dev.auth.eu-west-2.amazoncognito.com`, and add the
     redirect URL under Facebook Login's **Valid OAuth Redirect URIs**. Add the people who will
     test sign-in as testers on the dev test app.
 
@@ -816,11 +818,11 @@ exists.
       email is the username (`sign_in_aliases=SignInAliases(email=True)`), sign-in ignores
       case (`sign_in_case_sensitive=False`), and no standard attribute is required: `email`
       is optional and mutable (`StandardAttribute(required=False, mutable=True)`).
-  - **Domain**: a Cognito prefix domain `<prefix>` (to be confirmed, DN-21; for example
-    `takeoff-<env>-<account>`, `takeoff-dev-303770518256` in dev), set per environment in
+  - **Domain**: a Cognito prefix domain `pf-takeoff-<env>` (AD-31), set per environment in
     `config.py` (`cognito_domain_prefix`), with managed login version 2
     (`managed_login_version=ManagedLoginVersion.NEWER_MANAGED_LOGIN`, AD-26). Prefixes are
-    shared by every AWS account in the region, so a plain `takeoff-<env>` is probably taken. Version 2 shows nothing until the app client has a
+    shared by every AWS account in the region, so the deploy fails if another account has
+    taken it. Version 2 shows nothing until the app client has a
     **managed login branding** (`CfnManagedLoginBranding` with
     `use_cognito_provided_values=True`), which the stack creates for the SPA client.
   - **Identity providers** (AD-29, AD-30), with the client ID and secret read from Secrets
@@ -853,8 +855,9 @@ exists.
     `ADMIN_USER_PASSWORD_AUTH` (and refresh) only, Cognito users only, OAuth turned off
     (`disable_o_auth=True`), `prevent_user_existence_errors=True`.
   - Outputs `UserPoolId`, `SpaClientId`, `TestClientId` (dev and test only) and `LoginDomain`
-    (the full host name, `<prefix>.auth.eu-west-2.amazoncognito.com`).
-- `infra/takeoff_infra/config.py`: `cognito_domain_prefix` for each environment (DN-21).
+    (the full host name, `pf-takeoff-<env>.auth.eu-west-2.amazoncognito.com`).
+- `infra/takeoff_infra/config.py`: `cognito_domain_prefix` for each environment
+  (`pf-takeoff-<env>`, AD-31).
 - `infra/takeoff_infra/environment.py`: `build_stacks` adds the Auth stack after Site (the
   callback URLs take the site origin, a cross-stack reference as for Data and Api). Nothing
   depends on Auth yet; Stage 5 makes Api depend on it.
@@ -951,7 +954,7 @@ exists.
 In this order:
 
 1. `just setup` (installs `PyJWT`), then `just check`.
-2. Confirm the domain prefix (DN-21) and the callback paths, then the Google and Facebook
+2. Check the domain prefix is free and confirm the callback paths, then do the Google and Facebook
    set-up for dev, all described in "Before this stage".
 3. `takeoff-admin`: `just deploy-access`, which deploys new versions of `Takeoff-cf-exec` and
    `Takeoff-devops-scripts`. The policy names are unchanged, so the administrator has nothing
@@ -980,7 +983,7 @@ In this order:
     required, and `email` is optional and mutable; the Google provider requests
     `openid email profile` and maps `email`, `email_verified` and `name`; the Facebook provider
     requests `public_profile,email` and maps `email` and `name` (AD-30).
-  - The domain prefix is the environment's `cognito_domain_prefix`; the pool is tagged
+  - The domain prefix is `pf-takeoff-<env>` (`cognito_domain_prefix`, AD-31); the pool is tagged
     `takeoff:env=<env>`; it is retained with deletion protection in prod, and destroyed
     without it in dev and test.
   - Every identity provider's `client_id` and `client_secret` is exactly the expected
@@ -1486,7 +1489,7 @@ the prod name with a `-nonprod` suffix, under a cheap TLD).
 | --- | --- | --- | --- |
 | prod | `https://<domain>` | `https://auth.<domain>` | `execute-api` default URL |
 | test | `https://test.<nonprod-domain>` | `https://auth.test.<nonprod-domain>` | `execute-api` default URL |
-| dev | CloudFront default domain | Cognito prefix domain `takeoff-dev` | `execute-api` default URL |
+| dev | CloudFront default domain | Cognito prefix domain `pf-takeoff-dev` | `execute-api` default URL |
 
 If `<domain>` already hosts another site (for example a company site), use `app.<domain>`
 for the SPA instead. `<domain>` must then still have an `A` record, because Cognito requires
@@ -1667,7 +1670,6 @@ the assumption is given; confirm it, or change the plan. When a decision is made
 | DN-17 | **Availability targets, backup and retention** beyond 30-day S3 versioning | Stage 14 | S3 versioning only; no cross-region copy; no Cognito backup. | Cognito user pools can't be restored from a backup, so losing the prod pool means users must sign up again. `RETAIN` and deletion protection lower that risk. |
 | DN-18 | **Compliance**: GDPR data export, account deletion, privacy notice | Before prod launch | Not built. | Account deletion would delete the Cognito user and everything under `users/{sub}/`. That's a new API route and stage. |
 | DN-19 | **Release process**: manual `cdk deploy` or a CI/CD pipeline, and how changes are promoted dev → test → prod | Stage 14 | Manual deploys from a developer machine. | A pipeline would run the infra and unit tests on every change and the integration suite before promotion. |
-| DN-21 | **Cognito domain prefix** for each environment (the `<prefix>` in `<prefix>.auth.eu-west-2.amazoncognito.com`) | Stage 4 (before the Google and Facebook set-up) | `takeoff-<env>-<account>`, for example `takeoff-dev-303770518256`. | Prefixes are shared by every AWS account in the region, so it must be unique; only lower-case letters, digits and hyphens, and not `aws`, `amazon` or `cognito`. It is part of every Google and Facebook redirect URL and of `loginDomain` in `config.json`, and users see it on the login pages until Stage 15. The example makes the account ID public, which AWS doesn't treat as secret. |
 
 ---
 
