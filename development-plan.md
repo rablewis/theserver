@@ -763,6 +763,11 @@ In this order:
 
 ## Stage 4: Authentication
 
+**Status: partially done (2026-11-28).** The code and tests are written (not yet committed in
+`take-off-backend`), and the infra and unit tests pass. Nothing is deployed, so the integration
+tests and the manual / sanity checks have not been run. **Next:** the Google set-up for dev (see
+"Before this stage"), then the Facebook set-up, then step 3 onwards under "AWS resources".
+
 **Goal:** AU-1 to AU-6 (AD-5), with the pool settings in AD-26 to AD-31.
 
 Stage 4 creates the sign-in service only: the API stays unauthenticated until Stage 5, and AU-1
