@@ -28,7 +28,8 @@ Decisions that must still be made, and the stage each one blocks, are listed in
 - **Front end:** the SPA lives in another repository, on GitHub. Until Stage 7 the site is a
   placeholder page. Stage 7 adds sign-in, sign-out and API calls to the SPA, and a GitHub Actions
   pipeline that deploys it. The SPA's other front-end work isn't covered by this plan.
-- **Runtime:** Python 3.13 on arm64 for all Lambdas (P-4).
+- **Runtime:** Python 3.13 on arm64 for all zip-packaged Lambdas (AD-37). The processing Lambda is a
+  container image, with a Python 3.13 arm64 base image (Stage 12).
 
 ## Repository layout
 
@@ -57,7 +58,8 @@ infra/
       processing.py               # processing Lambda, SQS queue, failure-handler Lambda
       monitoring.py               # alarms, SNS topic
 lambdas/
-  common/                         # shared by every Lambda: S3 key builders, IDs, status model
+  common/                         # shared by the Lambdas: S3 key builders, IDs, status model
+    users.py                      # users table records and transactions, also used by scripts/ops/ (Stage 6)
   api/                            # API Lambda
   sign_in/                        # sign-in Lambda: Cognito's pre token generation trigger (Stage 6)
   processing/                     # processing Lambda + Dockerfile
@@ -95,7 +97,9 @@ Rules:
 - Integration tests read resource names and URLs from the CloudFormation **stack outputs**,
   never from hard-coded values.
 - Test users are created by a fixture (`admin_create_user`, named `test-<uuid>@example.com`)
-  and deleted along with their S3 data after the test session.
+  and deleted after the test session, along with their S3 data and (from Stage 6) their approval and
+  records in the users table. The start of the next session does the same for test users, and test
+  approvals, that a crashed run left behind more than a day ago.
 - Tests sign in through a **test-only app client** with `ADMIN_USER_PASSWORD_AUTH`. That
   client exists in dev and test only.
 - `conftest.py` **refuses to run the integration suite with `--env prod`**. Prod has its own
@@ -1142,13 +1146,13 @@ In this order:
   (administrator, in the Cognito console). Sign out; *Sign in* shows the login page again (AU-5).
 - Sign in with Google and with an email account that use the same address, and confirm that two
   separate users exist (AU-6).
-- If Stage 6 is done: an approved Google user is shown as authorised, and one who isn't approved can
+- An approved Google user is shown as authorised, and one who isn't approved can
   sign in but is shown as not authorised.
 - **Check AD-29's assumption about *Testing* mode:** try to sign in to dev with a Google account
   that isn't a test user. AD-29 expects a refusal, but Google's documentation says the test-user
   list isn't needed when an app requests only `openid`, `email` and `profile`, which is all
   Take-off requests, so the sign-in will probably succeed. If it does, the list doesn't keep the
-  public out of dev and test. From Stage 6, people who aren't approved in that environment
+  public out of dev and test. People who aren't approved in that environment
   can sign in but can't use the API, which limits what that exposes. Before Stage 16, either
   accept that and correct AD-29, or restrict sign-in itself (for example with a pre sign-up
   Lambda trigger), and record the decision.
@@ -1246,12 +1250,12 @@ In this order:
   (administrator, in the Cognito console). Sign out; *Sign in* shows the login page again (AU-5).
 - A Facebook account with no role on the dev test app can't sign in to dev (AD-29).
 - Sign in with Facebook after unticking the email permission (*Edit access* in the Facebook
-  dialog): sign-in succeeds, and the Cognito user has no `email` (AD-30). Stage 6 keeps that
+  dialog): sign-in succeeds, and the Cognito user has no `email` (AD-30). Authorisation checks keeps that
   sign-in working but refuses the user at the API. If the tester has
   already allowed it, first remove the app in Facebook's *Apps and Websites* settings.
 - Sign in with Facebook and with an email account that use the same address, and confirm that
   two separate users exist (AU-6).
-- If Stage 6 is done: an approved Facebook user is shown as authorised, and one who unticked the
+- An approved Facebook user is shown as authorised, and one who unticked the
   email permission can sign in but is shown as not authorised.
 
 ---
@@ -1383,6 +1387,9 @@ so an access token can keep working for up to an hour after its user signs out o
 ---
 
 ## Stage 6: Authorisation
+
+**Status: complete (2026-11-29).** Deployed to dev (`take-off-backend` commit `54d7128`); all the Stage 6
+automated tests and manual / sanity checks pass.
 
 **Goal:** AZ-1 to AZ-5 (AD-32 to AD-35). Only approved people can use Take-off. Signing in is not
 enough: the API refuses an authenticated user who isn't authorised. Authentication doesn't change,
@@ -1954,7 +1961,10 @@ a server-side deploy that changes a setting in `config.json`, run the workflow b
   and retries on HTTP 412; creates the file on first use (`If-None-Match: *`).
 - `lambdas/api/projects.py`: `GET`/`POST /v1/projects`, `GET`/`PATCH`/`DELETE /v1/projects/{id}`.
   Delete removes the list entry first, then every object under the project folder.
-  `GET /v1/projects/{id}` lists the folder and reads `status.json` files (empty at this stage).
+  `GET /v1/projects/{id}` lists the folder and reads `status.json` files (empty at this stage). The
+  response (`data-design.md`) has values that can be put straight into the API's paths: data file
+  names without `.json`, and images as page numbers in numeric order (S3 lists `10.svg` before
+  `2.svg`).
 - `lambdas/api/validation.py`: project name rules (length, characters).
 - `tests/resource_coverage.py`: `ApiFunction/ServiceRole/DefaultPolicy/Resource` (the API
   Lambda's policy, with its S3 permissions from Stage 3, mapped to
@@ -1997,6 +2007,9 @@ In this order:
   - The 412 retry path, using `Stubber` to return 412 once.
   - Unknown project ID gives 404; invalid names give 400.
   - Delete removes every object under the prefix.
+  - Project details, with objects put in the folder by the test: data file names have no `.json` and
+    are accepted by `data_key`; 12 images are returned as the numbers 1 to 12, in order, without
+    `status.json`.
 - Integration (`tests/integration/test_projects.py`):
   - Full lifecycle: create, list, rename, get, delete, list.
   - 10 parallel creates for one user all appear in the list (conditional writes work). This
@@ -2061,7 +2074,8 @@ is within minutes. The upload lifetime isn't set yet. The download lifetime is a
   holds at most 2).
 - `lambdas/api/projects.py`: `GET /v1/projects/{id}` now lists PDFs and their original file names.
 
-**AWS resources:** Lambda route added; the API Lambda role gets `s3:PutObject` on `users/*/projects/*/pdf/*`.
+**AWS resources:** Lambda route added; no new resources or permissions. The API Lambda's role already has
+`s3:PutObject` on `users/*` (Stage 3), which the presigned POST uses.
 
 **Automated tests**
 
@@ -2091,8 +2105,9 @@ between Poppler versions.
 
 **Python files**
 
-- `lambdas/processing/render.py`: `render_page(pdf_path, page, out_path)` that wraps
-  `pdftocairo -svg -f n -l n`, and `count_pages(pdf_path)`.
+- `lambdas/processing/render.py`: `render_page(pdf_path, page, out_path, timeout)` that wraps
+  `pdftocairo -svg -f n -l n`, and stops it and raises an error if it takes longer than `timeout`
+  seconds; and `count_pages(pdf_path)`.
 - `scripts/dev/spike_render.py`: renders every fixture (generated in Stage 10) and prints
   time per page, SVG size per page, and peak memory.
 
@@ -2102,11 +2117,14 @@ between Poppler versions.
 
 - Unit (`tests/unit/test_render.py`, needs Poppler installed or the container image): page
   count is correct; each page gives a well-formed SVG; corrupt and non-PDF files raise a clear
-  `InvalidPdf` error.
+  `InvalidPdf` error; a page that takes longer than its timeout is stopped.
 
 **Manual / sanity checks**
 
 - Visually compare SVG output with the original PDFs for the real sample drawings.
+- Compare the time for 20 pages with the 80 seconds the Lambda has in Stage 12 (an average of 4
+  seconds a page, including reading the PDF and saving the images). A developer machine may be faster
+  than the Lambda, so a result near the limit is a warning.
 - Record the results (quality, time per page, average SVG size) in `decisions.md`, and move
   P-2 to a confirmed decision or to the fallback.
 
@@ -2116,6 +2134,29 @@ between Poppler versions.
 
 **Goal:** DA-7, DA-6 page limit, NF-4, AD-7, P-4.
 
+**Time limit (NF-4).** The 2 minutes run from the upload completing to the images being ready, so they
+cover the whole system, not just the Lambda:
+
+| Step | Estimate | Allowance |
+| --- | --- | --- |
+| S3 delivers the upload event and Lambda starts the run | 1–5 seconds | 15 seconds |
+| Cold start (container image with Python and Poppler); none if the Lambda is warm | 2–5 seconds | 10 seconds |
+| The run itself: the Lambda's **timeout** | Measured in Stage 11 and here | **90 seconds** |
+| Margin | | 5 seconds |
+| **Total** | | **120 seconds** |
+
+- The estimates are for planning and haven't been measured. The manual checks below measure them.
+- **Event delivery:** AWS says notifications usually arrive in seconds but "can sometimes take a minute
+  or longer", and gives no maximum. If delivery takes more than its allowance, a long run can miss NF-4,
+  whatever the timeout is. The total time is logged, and Stage 15 adds an alarm.
+- **Cold start:** Lambda limits starting a function (its *init* phase) to 10 seconds, and the function's
+  timeout doesn't include it. A start that takes longer is tried again inside the 90 seconds.
+- **The run:** the handler stops when **10 seconds** are left before the timeout, to delete the images
+  and write `status: failed`. It uses the context's remaining time, not its own clock, so a start that
+  was tried again is counted. That leaves up to 80 seconds to read the PDF, render and save.
+- If the measurements don't fit, change the allowances here, in `data-design.md` and in P-4, keeping the
+  total at 120 seconds or less.
+
 **Python files**
 
 - `lambdas/processing/Dockerfile`: AWS Python 3.13 arm64 base image plus Poppler. Python
@@ -2123,12 +2164,14 @@ between Poppler versions.
 - `lambdas/processing/handler.py`: handles the S3 `ObjectCreated` event; checks the key matches
   `users/{sub}/projects/{id}/pdf/{fileId}.pdf` (ignores anything else); writes
   `status: processing`; checks page count (over 20 pages or invalid PDF → `failed`, delete
-  the PDF); renders one page at a time; stops and cleans up when the 2-minute budget runs out;
-  writes `status: ready` with `pages`. Unexpected errors (for example a missing object) are
-  **not** caught, so they reach the failure path in Stage 13.
+  the PDF); renders one page at a time, each with the time left (less 10 seconds) as its timeout;
+  stops and cleans up when 10 seconds are left (above); writes `status: ready` with `pages`. It logs
+  the time from the event's `eventTime` (when S3 finished the upload) to the handler starting, and to
+  the status being written. Unexpected errors (for example a missing object) are **not** caught, so they
+  reach the failure path in Stage 13.
 - `lambdas/common/status.py`: the `status.json` model and writer.
 - `infra/takeoff_infra/stacks/processing.py`: processing Lambda from the container image
-  (arm64, 2 GB, 3-minute timeout, `retry_attempts=0`); S3 notification for keys ending in `.pdf`
+  (arm64, 2 GB, 90-second timeout, `retry_attempts=0`); S3 notification for keys ending in `.pdf`
   under `users/`; IAM access only to read `pdf/` and write `images/` in this environment's bucket.
 
 **AWS resources**
@@ -2137,12 +2180,14 @@ between Poppler versions.
 
 **Automated tests**
 
-- Infra: `retry_attempts` is 0; timeout 180 s; memory 2048 MB; arm64; the notification
+- Infra: `retry_attempts` is 0; timeout 90 s; memory 2048 MB; arm64; the notification
   filter is correct; IAM is scoped to this environment's bucket.
 - Unit (with moto and a fake clock):
   - A 4-page PDF writes 4 SVGs and `ready` with `pages: 4`.
   - 21 pages, corrupt or non-PDF: `failed`, PDF deleted, no SVGs.
-  - Budget exhausted after page 2: SVGs deleted, `failed` with "took too long".
+  - 10 seconds left after page 2, or reached while page 3 is being rendered: SVGs deleted, `failed` with
+    "took too long".
+  - The times from `eventTime` are logged.
   - Keys outside the expected pattern are ignored.
 - Integration (`tests/integration/test_processing.py`):
   - Upload the 4-page fixture; status reaches `ready` with 4 pages and 4 SVGs exist.
@@ -2153,6 +2198,10 @@ between Poppler versions.
 
 - Open a few generated SVGs from the S3 console and compare with the PDF.
 - Check the processing Lambda's logs show one line per page with timing.
+- **Check the time estimates.** Upload the 20-page fixture straight after a deploy (a cold start), then
+  several more times. Compare the logged times with the table: event delivery (the time from
+  `eventTime` to the handler starting, less any cold start), the cold start (`Init Duration` in the log's
+  `REPORT` line), the run, and the total. Update the estimates here and in `data-design.md`.
 
 ---
 
@@ -2202,7 +2251,8 @@ between Poppler versions.
   URL valid for 5 minutes, after checking the project is in the caller's list and the
   image exists.
 
-**AWS resources:** Lambda route added; the API Lambda role gets `s3:GetObject` on `users/*/projects/*/images/*`.
+**AWS resources:** Lambda route added; no new resources or permissions. The API Lambda's role already has
+`s3:GetObject` on `users/*` (Stage 3), which the presigned URL uses.
 
 **Automated tests**
 
@@ -2227,8 +2277,9 @@ affecting each other (AD-14).
 **Python files**
 
 - `infra/takeoff_infra/stacks/monitoring.py`: SNS alarm topic with an email subscription; alarms
-  for API 5xx rate, Lambda errors and throttles, processing duration close to 2 minutes,
-  messages in the failure queue's DLQ; log retention on every log group (for example
+  for API 5xx rate, Lambda errors and throttles, processing Lambda duration close to 80 seconds (when
+  it stops, Stage 12), total time from upload to status over 2 minutes (NF-4; a metric filter on the
+  processing Lambda's log), messages in the failure queue's DLQ; log retention on every log group (for example
   30 days in dev and test, 1 year in prod); reserved concurrency for dev and test Lambdas
   so they can't use up prod's capacity; an AWS Budgets alert.
 - `infra/takeoff_infra/stacks/api.py`: review the API throttling limits (AD-24) against the
@@ -2425,8 +2476,11 @@ How each host is served:
 - **Email (AD-27):** an Amazon SES domain identity for `<domain>` in `eu-west-2`, with DKIM,
   a custom MAIL FROM domain (SPF) and DMARC records, used as Cognito's sender
   (`no-reply@<domain>`) in prod. Test uses `<nonprod-domain>` the same way, so the email
-  set-up is tried before prod. The account must already have SES production access
-  (requested well before this stage, AD-27).
+  set-up is tried before prod. **Request SES production access for `eu-west-2` well before this stage**
+  (AD-27). AWS takes time to approve it, so if it isn't requested well in advance, using the custom domain
+  for emails could be delayed. Until it is granted, SES sends only to verified addresses, so test and prod
+  keep Cognito's default sender. The site and sign-in domains don't depend on it and can go ahead, but
+  this stage isn't done, and prod doesn't open to users, until the email works.
 
 **Where each resource is managed**
 
@@ -2487,7 +2541,7 @@ How each host is served:
      `config.json` gets the new `loginDomain`. Sign-in doesn't work in between. Decide whether prod
      should still send `noindex`.
   5. Update the Google and Facebook apps (test and prod) with the new redirect URL and, for
-     Facebook, the app domain. Request SES production access for `eu-west-2`.
+     Facebook, the app domain.
 - **Cost:** about $0.50 a month per hosted zone, plus each domain's yearly registration. ACM
   public certificates are free.
 
@@ -2547,7 +2601,7 @@ the assumption is given; confirm it, or change the plan. When a decision is made
 | DN-14 | **Reserved concurrency** for dev and test | Stage 15 | e.g. 10 per Lambda in dev and test. | Protects prod in the shared account (AD-14). Too low a value makes integration tests slow or flaky. |
 | DN-15 | **Cost targets**, **budget alert amount** and **alarm recipients** | Stage 15 | None yet. | Cost targets are an open question in the requirements. |
 | DN-16 | **Log retention** periods | Stage 1 (review in Stage 15) | 30 days in dev and test, 1 year in prod; applied to the API log groups from Stage 1. | May be driven by compliance needs (DN-18). |
-| DN-17 | **Availability targets, backup and retention** beyond 30-day S3 versioning | Stage 16 | S3 versioning only; no cross-region copy; no Cognito backup. | Cognito user pools can't be restored from a backup, so losing the prod pool means users must sign up again. `RETAIN` and deletion protection lower that risk. |
+| DN-17 | **Availability targets, backup and retention** beyond 30-day S3 versioning and the users table's point-in-time recovery | Stage 16 | 30-day S3 versioning, and point-in-time recovery of the users table (Stage 6; up to 35 days, the default); no cross-region copy; no Cognito backup. | Cognito user pools can't be restored from a backup, so losing the prod pool means users must sign up again. `RETAIN` and deletion protection lower that risk. |
 | DN-18 | **Compliance**: GDPR data export, account deletion, privacy notice | Before prod launch | Not built. | Account deletion would delete the Cognito user, everything under `users/{sub}/`, the user's records in the users table and any approval of their address (Stage 6). That's a new API route and stage. |
 | DN-19 | **Release process for the server side**: manual `just deploy` or a CI/CD pipeline, and how changes are promoted dev → test → prod. (The SPA has a pipeline from Stage 7; see DN-27.) | Stage 16 | Manual deploys from a developer machine. | A pipeline would run the infra and unit tests on every change and the integration suite before promotion. It would need far wider AWS permissions than the SPA's. |
 | DN-24 | **Prod access at launch**: invitation-only or open to anyone who signs up | Before prod launch | Invitation-only, with users approved by the administrator (Stage 6). | If many people are added, or by people without AWS access, an admin page would replace the script. |
@@ -2562,5 +2616,6 @@ the assumption is given; confirm it, or change the plan. When a decision is made
   developer machine. Only the SPA has a pipeline (Stage 7).
 - The SPA's own features, apart from sign-in, sign-out and API calls (Stage 7). Each later stage's
   front-end work, such as projects and uploads, is planned in the SPA repository.
-- Data-residency rules, GDPR export and account deletion, and backups beyond S3
-  versioning. These depend on open questions in `high-level-requirements.md`.
+- GDPR export and account deletion (DN-18), and backups beyond 30-day S3 versioning and the users
+  table's point-in-time recovery (DN-17). These depend on open questions in
+  `high-level-requirements.md`. (Data residency is settled, and is covered by this plan: NF-6, AD-22.)

@@ -88,13 +88,31 @@ first. If there are more than 20 pages, or the file is not a valid PDF, it write
 
 ## Time limit
 
-Images must be ready within 2 minutes of the upload completing.
+Images must be ready within 2 minutes (120 seconds) of the upload completing (NF-4). That covers the
+whole system, not just the processing Lambda, so the time is shared out:
 
-- **Processing Lambda:** checks the elapsed time after each page. If the 2-minute budget is
-  used up, it stops, deletes any images already written for that PDF, and writes
-  `status: failed` with a "took too long" error.
+| Step | Estimate | Allowance |
+| --- | --- | --- |
+| S3 delivers the upload event and Lambda starts the run | 1–5 seconds | 15 seconds |
+| Cold start (container image with Python and Poppler); none if the Lambda is warm | 2–5 seconds | 10 seconds |
+| The run itself: the Lambda's **timeout** | Measured in Stages 11 and 12 | **90 seconds** |
+| Margin | | 5 seconds |
+| **Total** | | **120 seconds** |
+
+The estimates are confirmed or corrected in Stage 12 of
+[`../development-plan.md`](../development-plan.md). The cold start allowance is Lambda's limit for
+starting a function: a start that takes longer is tried again inside the 90 seconds.
+
+- **Processing Lambda:** timeout 90 seconds. It stops when **10 seconds** are left (so up to 80
+  seconds for reading the PDF, rendering and saving), deletes any images already written for that
+  PDF, and writes `status: failed` with a "took too long" error. It checks the time left before each
+  page, and stops a page that is still being rendered when that time comes.
 - **Crash or timeout:** if the Lambda fails without writing a status, its on-failure
   destination writes `status: failed`, so a PDF never stays in `processing`.
+- **Late events:** AWS gives no maximum for event delivery. It is usually seconds, but "can sometimes
+  take a minute or longer", and an event also waits if the Lambda is throttled. If delivery takes more
+  than its allowance, a long run can miss the 2 minutes. No Lambda timeout can prevent that, so the
+  total time is logged, with an alarm (Stage 15).
 - **Web app:** polls `GET /v1/projects/{id}` (e.g. every 3 seconds) until the status is
   `ready` or `failed`. If neither arrives within about 3 minutes, it stops polling and tells
   the user generation failed.
@@ -113,12 +131,18 @@ project folder (`ListObjectsV2` on its prefix), reads each `status.json`, and re
       "id": "01JC8Z7A…",
       "fileName": "ground-floor.pdf",
       "status": "ready",
-      "images": ["1.svg", "2.svg"]
+      "images": [1, 2]
     }
   ],
-  "data": ["measurements.json", "settings.json"]
+  "data": ["measurements", "settings"]
 }
 ```
+
+The values can be put straight into the API's paths:
+
+- `images` holds page numbers, in numeric order, for `{n}` in `/images/{fileId}/{n}`;
+- `data` holds names without `.json`, for `{name}` in `/data/{name}`. A name is 1–64 characters of
+  `a-z`, `0-9` and `-`. `.json` is added only in the S3 key.
 
 A project holds only a handful of files, so one listing call is enough.
 
@@ -156,6 +180,8 @@ sequenceDiagram
 
 ### Upload a PDF and generate images
 
+S3 keys that don't start with `users/` are relative to the project's folder, `users/{sub}/projects/{id}/`.
+
 ```mermaid
 sequenceDiagram
     participant App as Web app
@@ -166,7 +192,8 @@ sequenceDiagram
     App->>API: POST /v1/projects/{id}/pdfs {fileName}
     API-->>App: presigned POST (key pdf/{fileId}.pdf, application/pdf, ≤ 20 MB)
     App->>S3: upload PDF directly
-    S3-->>Proc: ObjectCreated event (pdf/ prefix)
+    S3-->>Proc: ObjectCreated event (key starts users/ and ends .pdf)
+    Proc->>Proc: check the key is users/{sub}/projects/{id}/pdf/{fileId}.pdf (ignore any other)
     Proc->>S3: write images/{fileId}/status.json (processing)
     Proc->>S3: read PDF, write images/{fileId}/{n}.svg
     Proc->>S3: write status.json (ready or failed)

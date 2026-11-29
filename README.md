@@ -9,6 +9,7 @@ requirements, architecture decisions and designs for everything Take-off needs i
 - **Hosting** the static SPA.
 - **Authentication** of users through Google or Facebook accounts, or through
   an email-based account created for Take-off.
+- **Authorisation**, so that only approved users can use Take-off. Access is managed by email address.
 - **A secured API** the SPA calls to save and retrieve user data.
 - **Data storage** where each user can reach only their own data.
 
@@ -25,8 +26,17 @@ requirements, architecture decisions and designs for everything Take-off needs i
 
 ## Status
 
-Early design. Core AWS services are chosen (see [`architecture/decisions.md`](architecture/decisions.md)). Detailed design questions are still open; see
-[`high-level-requirements.md`](high-level-requirements.md#5-open-questions).
+As of 2026-11-29, Stages 0 to 6 of the [development plan](development-plan.md) are complete and
+deployed to the **dev** environment: the API skeleton, site hosting (with a placeholder page), the data
+bucket, sign-in with email accounts, API authentication and authorisation.
+
+- **Deferred:** Google and Facebook sign-in (Stages 4a and 4b), to be done by Stage 16.
+- **Next:** Stage 7, which deploys the real SPA to dev with a pipeline.
+- **test and prod** are set up in Stage 16.
+
+Each stage in the plan shows its own status. Questions that are still open are listed in
+[`high-level-requirements.md`](high-level-requirements.md#5-open-questions) and in the plan's
+[Decisions still needed](development-plan.md#decisions-still-needed).
 
 ## Viewing diagrams
 

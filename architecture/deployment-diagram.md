@@ -7,6 +7,8 @@ How Take-off is deployed in AWS. The service choices are recorded in
 flowchart LR
     user["User's browser<br/>(Take-off SPA)"]
     admin["Administrator (prod)<br/>or takeoff-devops (dev, test)"]
+    alarmRecipients["Alarm recipients"]
+    github["GitHub Actions<br/>(SPA pipeline, dev only)"]
 
     subgraph idps["External identity providers"]
         google["Google"]
@@ -25,6 +27,14 @@ flowchart LR
         proc["Processing Lambda<br/>(Python, PDF → SVG)"]
         failQueue[["SQS queue<br/>(failed processing runs)"]]
         failLambda["Failure-handler Lambda<br/>(Python)"]
+        dlq[["SQS dead-letter queue"]]
+        ecr["ECR<br/>(processing Lambda image)"]
+        alarms["CloudWatch alarms"]
+        sns["SNS alarm topic"]
+        route53["Route 53<br/>(test and prod domains)"]
+        acm["ACM certificates<br/>(test and prod, us-east-1)"]
+        ses["Amazon SES<br/>(test and prod email)"]
+        deployRole["TakeoffSiteDeploy-dev role<br/>(GitHub OIDC provider)"]
     end
 
     user -- "HTTPS: load app" --> cf
@@ -46,6 +56,21 @@ flowchart LR
     proc -. "on failure<br/>(crash / timeout)" .-> failQueue
     failQueue --> failLambda
     failLambda -- "write status.json<br/>(failed)" --> dataBucket
+    failQueue -. "after 3 receives" .-> dlq
+    ecr -. "container image" .-> proc
+    github -- "assume role (OIDC token<br/>for the main branch)" --> deployRole
+    deployRole -- "upload SPA build<br/>and config.json" --> siteBucket
+    deployRole -- "invalidate" --> cf
+    user -. "DNS lookup" .-> route53
+    route53 -. "SPA host" .-> cf
+    route53 -. "sign-in host" .-> cognito
+    acm -. "TLS certificate" .-> cf
+    acm -. "TLS certificate" .-> cognito
+    cognito -- "send verification<br/>and reset codes" --> ses
+    ses -- "email" --> user
+    apigw & lambda & signIn & proc & failLambda & dlq -.-> alarms
+    alarms --> sns
+    sns -- "email" --> alarmRecipients
 ```
 
 ## Elements
@@ -55,11 +80,20 @@ flowchart LR
 | CloudFront | Serves the SPA over HTTPS. Maps unknown paths to `index.html` so client-side routes work. |
 | S3 site bucket | Holds the SvelteKit `adapter-static` build. Private; readable only by CloudFront. |
 | Cognito User Pool | Stores email accounts, federates to Google and Facebook, and issues ID and access tokens to the SPA. |
-| Sign-in Lambda (Python) | Runs each time Cognito issues a user's tokens. Records the user's email address and `sub`, and authorises the `sub` if the address is approved. Catches its own errors so that sign-in continues; Cognito fails the sign-in only if it crashes or takes more than 5 seconds. |
+| Sign-in Lambda (Python) | Runs each time Cognito issues a user's tokens. Records the user's email address and `sub`, and authorises the `sub` if the address is approved. Catches its own errors so that sign-in continues; Cognito fails the sign-in only if it crashes or takes more than 4 seconds. |
 | DynamoDB users table | Approved email addresses, the map between addresses and `sub`s, and the authorised `sub`s. Layout in [`data-design.md`](data-design.md). |
-| API Gateway HTTP API | Public API endpoint. Its JWT authorizer rejects requests without a valid Cognito token. |
+| API Gateway HTTP API | Public API endpoint. Its JWT authorizer rejects requests without a valid Cognito token (except an OPTIONS request, which does not require authentication). |
 | API Lambda (Python) | Manages projects and JSON data, and issues presigned URLs for PDF uploads and image downloads. Takes the user's identity from the verified `sub` claim, and refuses users whose `sub` isn't authorised in the users table. |
 | S3 data bucket | Private, encrypted, versioned storage. Each user's objects live under `users/{sub}/`. Layout in [`data-design.md`](data-design.md). |
 | Processing Lambda (Python) | Triggered when a PDF is uploaded. Generates SVG images and records the PDF's processing status in a `status.json` beside them. Invoked with no automatic retries. |
 | SQS queue | On-failure destination for the processing Lambda. Receives a record of each run that crashed or timed out. |
 | Failure-handler Lambda (Python) | Reads the queue and marks the affected PDF `failed` in its `status.json`, so it never stays in `processing`. |
+| SQS dead-letter queue | Receives a message from the SQS queue when the failure-handler Lambda hasn't been able to process it after 3 receives. |
+| ECR | Holds the processing Lambda's container image (Python and Poppler). |
+| CloudWatch alarms | Watch the API's 5xx rate, Lambda errors and throttles, the sign-in Lambda's logged errors and duration, how long processing takes, and messages in the dead-letter queue. |
+| SNS alarm topic | Sends alarms by email. |
+| GitHub Actions | The SPA repository's pipeline. Tests and builds the SPA, and deploys it to dev only (AD-36). Its runners are outside AWS and the UK, and handle only the SPA's public files and settings. |
+| GitHub OIDC provider and `TakeoffSiteDeploy-dev` role | Give the pipeline short-lived credentials, so GitHub stores no AWS keys. The role can only update dev's site: read stack outputs, upload and delete site files, and invalidate CloudFront. Created by the administrator (AD-17). |
+| Route 53 | Hosted zones for the prod domain and the separate non-production domain (test). Points the SPA host to CloudFront and the sign-in host to Cognito. Also holds the `CAA`, certificate validation and email records. dev uses the AWS default domains. |
+| ACM certificates | TLS certificates for the custom SPA and sign-in hosts (test and prod). In `us-east-1`, as CloudFront and Cognito require; they hold configuration only (AD-22). |
+| Amazon SES | Sends Cognito's sign-up and password-reset emails from our own domains, in test and prod (AD-27). dev uses Cognito's default sender. |

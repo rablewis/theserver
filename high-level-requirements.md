@@ -41,8 +41,10 @@ constraint affects which third-party software licences are acceptable.
   never authorised, but can still sign in.
 - **AZ-3** People can be approved **before** they first sign in.
 - **AZ-4** Approving and removing people needs no deployment. Removal takes effect **immediately**,
-  even for a user who is signed in, apart from download and upload links already issued, which
-  expire within minutes.
+  even for a user who is signed in: every request made after the removal is complete is refused.
+  Removal doesn't stop a request already in progress, remove data already in the user's browser, or
+  cancel download and upload links already issued, which expire within minutes. It doesn't delete
+  the user's account or data: if they are approved again, they see the same data as before.
 - **AZ-5** Each environment has its own approved users. Only the administrator manages prod's.
 
 ### API
@@ -59,11 +61,11 @@ constraint affects which third-party software licences are acceptable.
 - **DA-2** A user can read and change only their own data. No user can reach another
   user's data, whether through the app or by calling the API directly.
 - **DA-3** A user's data is organised into **projects**. Each user keeps a list of their
-  projects, each with a user-defined name, and the list references the S3 folder containing
-  the files belonging to each project.
+  projects, each with a user-defined name and a system-generated ID. The ID determines the
+  name of the S3 folder containing the files belonging to each project.
 - **DA-4** Each project contains:
   - one or two **PDF files** uploaded by the user;
-  - one or more **image files** (most likely SVG) generated on the server;
+  - one or more **SVG image files** generated on the server (DA-7);
   - two or three **JSON files** of structured data produced by the web app from user input.
 - **DA-5** Users can create projects, rename them, delete them (with all their files), and
   view their project list.
@@ -80,13 +82,33 @@ constraint affects which third-party software licences are acceptable.
 - **NF-2 Isolation:** per-user data isolation is enforced on the server side.
 - **NF-3 Infrastructure as code:** AWS resources are defined in code (AWS CDK, Python) so environments can be
   reproduced.
+
+  **Exceptions, created by hand by the administrator** (a separate identity, managed outside this
+  project):
+  - the IAM users `takeoff-admin` and `takeoff-devops`, with their passwords and MFA;
+  - the IAM policy `TakeoffAppPlatform`;
+  - the attachment of policies to those users and to the pipeline's roles;
+  - the GitHub OIDC provider and the SPA pipeline's `TakeoffSiteDeploy-<env>` roles (dev, and test
+    from Stage 16 of the development plan);
+  - the registration of the two domains.
+
+  **Exceptions, created by a command** rather than by the CDK app: the CDK bootstrap resources
+  (`just bootstrap`, run by the administrator), and the Google and Facebook client secrets in Secrets
+  Manager (`just set-idp-secrets`), because secret values must not be in code.
+
+  The contents of `TakeoffAppPlatform` and of the pipeline roles' trust policies are kept as files in
+  `take-off-backend`. (AD-17 in [`architecture/decisions.md`](architecture/decisions.md).)
 - **NF-4 Processing time:** images for an uploaded PDF are generated within **2 minutes**
   of the upload completing.
 - **NF-5 Environments:** there are three separate environments: **dev**, **test** and
-  **prod**. Each is deployed from the same infrastructure code, and environments share no
-  data, user accounts or resources (storage, databases, user pools, API endpoints), so
-  work in dev or test can never affect prod. All three environments share a **single AWS
-  account**.
+  **prod**. Each is deployed from the same infrastructure code, and has **separate resources, with
+  safeguards against affecting prod**: environments share no data, user accounts or resources (storage,
+  databases, user pools, API endpoints), each environment's Lambdas can reach only its own resources,
+  deploying to prod needs a typed confirmation, and integration tests refuse to run against prod.
+
+  All three environments share a **single AWS account**, so work in dev or test could still affect prod:
+  deployment access, service quotas and, until email uses our own domain, the daily email allowance are
+  shared. (AD-14, AD-16, AD-17 and AD-27 in [`architecture/decisions.md`](architecture/decisions.md).)
 - **NF-6 UK data residency:** all data (user data, logs and old object versions) is
   stored in **UK data centres**, and every AWS resource that stores data or runs code is in
   the AWS region `eu-west-2`, in every environment. No data is copied or
@@ -101,8 +123,14 @@ constraint affects which third-party software licences are acceptable.
   Budgets, CloudFront distribution settings, and the ACM certificates that CloudFront and
   Cognito custom domains must have in `us-east-1`.
 
-  **No code runs outside `eu-west-2`:** no CloudFront Functions and no Lambda@Edge. User
-  data (accounts, projects, PDFs, images, JSON files, logs) is never stored outside
+  **GitHub Actions runners outside the UK are allowed** for the SPA's pipeline (AD-36), which tests,
+  builds and deploys the SPA. They handle only source code, the SPA's public files and the public
+  settings in `config.json`, never user data. The only credentials they use are GitHub's own tokens and
+  short-lived AWS credentials that can only update the SPA's site; no AWS keys, test users or users'
+  tokens are put in GitHub. No part of Take-off is served from the runners.
+
+  **No code of the running service runs in the cloud outside `eu-west-2`:** no CloudFront Functions and
+  no Lambda@Edge. User data (accounts, projects, PDFs, images, JSON files, logs) is never stored outside
   `eu-west-2`. (AD-22 in [`architecture/decisions.md`](architecture/decisions.md).)
 
 ## 4. Expected usage
@@ -121,11 +149,20 @@ Planning assumptions for sizing and cost estimates.
 
 ## 5. Open questions
 
-To be resolved before choosing a detailed design. Answers will be recorded here.
+The open questions that affect the requirements. The development plan says when each must be
+decided, what it assumes until then, and lists the other open decisions: see
+[Decisions still needed](development-plan.md#decisions-still-needed). Answers are recorded in
+[`architecture/decisions.md`](architecture/decisions.md), and here if they change a requirement.
 
-- Average SVG size per page (to be measured in the P-2 library tests), which decides SVG
-  storage and download costs.
-- Whether data ever needs to be shared between users in future.
-- Custom domain.
-- Cost targets, availability targets, backup and retention needs.
-- Compliance needs (e.g. GDPR data export and account deletion).
+| Question | Requirement | Plan | Needed by |
+| --- | --- | --- | --- |
+| Project name rules, and the maximum number of projects per user. | DA-3, DA-5 | DN-10 | Stage 8 |
+| Names and schemas of the JSON data files. | DA-4 | DN-11 | Stage 9 |
+| How long upload and download links last ("within minutes"). | AZ-4, DA-8 | DN-25 | Stage 10 |
+| Average SVG size per page (measured in Stage 11), which decides SVG storage and download costs. | DA-7 | DN-12 | End of Stage 11 |
+| Cost targets. | | DN-15 | Stage 15 |
+| Log retention periods (the plan's assumption is in use from Stage 1). | NF-6 | DN-16 | Review in Stage 15 |
+| Availability targets, and backup and retention beyond 30-day S3 versioning and the users table's point-in-time recovery. | DA-1 | DN-17 | Stage 16 |
+| The prod and non-production domain names (the domain pattern is in Stage 17). | HR-1 | DN-4 | Stage 17 |
+| Whether prod is invitation-only or open to anyone who signs up. | AZ-1 | DN-24 | Before prod launch |
+| Compliance needs: GDPR data export, account deletion and a privacy notice. | | DN-18 | Before prod launch |
