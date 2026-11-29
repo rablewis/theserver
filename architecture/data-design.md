@@ -146,12 +146,12 @@ sequenceDiagram
     alt authorised
         API-->>App: response
     else not authorised
-        API-->>App: 403 not_authorised
+        API-->>App: 403 access_denied
     end
     Admin->>Users: revoke-user: remove the approval, then its authorised subs
     App->>API: next request, same token
     API->>Users: read the sub's authorised record (none)
-    API-->>App: 403 not_authorised
+    API-->>App: 403 access_denied
 ```
 
 ### Upload a PDF and generate images
@@ -187,7 +187,7 @@ versions are removed later by the lifecycle rule.
 ## API outline (draft)
 
 Every route needs a valid access token (401 otherwise) and an authorised user (403 with the code
-`not_authorised` otherwise). If the users table can't be read, routes return 503.
+`access_denied` otherwise). If the users table can't be read, routes return 503.
 
 | Method and path | Purpose |
 | --- | --- |

@@ -1362,7 +1362,7 @@ failure never authorises anyone, but it can delay a change of address taking eff
 **A changed address** takes effect when Cognito next issues tokens, so within about an hour for
 someone using the app (access tokens last 1 hour).
 
-**What a refused user sees.** Every route returns **403** with the code `not_authorised`, in the
+**What a refused user sees.** Every route returns **403** with the code `access_denied`, in the
 shared error shape, which the SPA can tell apart from 401 (sign in again). The SPA shows a message
 that the account has no access, and a sign-out button (tell the front-end team). It must not send
 the user back to sign-in, which would loop. If the table can't be read, nobody is let in, and routes
@@ -1490,7 +1490,7 @@ In this order:
 - Unit (`tests/unit/test_authorised_users.py`, with moto): the three commands; `revoke-user` can be run
   again after failing part way; invalid addresses are refused; prod needs the typed confirmation,
   refuses the `takeoff` profile, and no terminal cancels it.
-- Unit (`tests/unit/test_api_handler.py`): an unauthorised caller gets 403 and `not_authorised`
+- Unit (`tests/unit/test_api_handler.py`): an unauthorised caller gets 403 and `access_denied`
   on every registered route and on an unknown path, and no route code runs; `OPTIONS` still
   returns 204.
 - Integration (`tests/integration/test_access.py`): the new DynamoDB actions are allowed for
@@ -1499,7 +1499,7 @@ In this order:
   - `test_users_table_settings`: the table's encryption, point-in-time recovery and billing mode.
   - `test_approved_user_is_authorised_at_sign_in`: `test_user`, approved before signing in, gets 200
     and `{"projects": []}`.
-  - `unlisted_test_user` signs in successfully, and gets 403 and `not_authorised`.
+  - `unlisted_test_user` signs in successfully, and gets 403 and `access_denied`.
   - **No deploy, immediate:** with the same access token throughout, `unlisted_test_user` gets 200
     straight after `allow-user`, and 403 straight after `revoke-user`.
   - `unverified_test_user` gets 403.
