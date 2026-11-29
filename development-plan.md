@@ -6,8 +6,8 @@ done. It implements [`high-level-requirements.md`](high-level-requirements.md) a
 decisions in [`architecture/decisions.md`](architecture/decisions.md).
 
 Each stage is deployed to **dev** and its tests pass there before the next stage starts, except
-Stages 4a and 4b (Google and Facebook sign-in), which are deferred and must be done by Stage 14.
-The **test** and **prod** environments are set up in Stage 14 (AD-14: all three live in one
+Stages 4a and 4b (Google and Facebook sign-in), which are deferred and must be done by Stage 15.
+The **test** and **prod** environments are set up in Stage 15 (AD-14: all three live in one
 AWS account).
 
 Decisions that must still be made, and the stage each one blocks, are listed in
@@ -16,14 +16,14 @@ Decisions that must still be made, and the stage each one blocks, are listed in
 ## Assumptions
 
 - **PDF rendering:** Poppler `pdftocairo -svg` (P-2 option 1), called from the Python processing
-  Lambda, which runs as a container image. Stage 9 confirms or replaces this choice. P-2
+  Lambda, which runs as a container image. Stage 10 confirms or replaces this choice. P-2
   options 2 and 3 are Java and Rust, so choosing either would change AD-4 (Python for Lambda
-  code) and Stages 10–11.
+  code) and Stages 11–12.
 - **Region:** `eu-west-2` for every environment (NF-6, AD-15). Set in
   `infra/takeoff_infra/config.py` and checked by tests.
 - **AWS account:** `303770518256`, shared by dev, test and prod (AD-14). Set in
   `infra/takeoff_infra/config.py` and checked by tests.
-- **Domain:** until Stage 15, each environment uses its CloudFront default
+- **Domain:** until Stage 16, each environment uses its CloudFront default
   domain (`https://dxxxx.cloudfront.net`) and its Cognito managed-login prefix domain.
 - **Front end:** the SPA lives in another repository. This plan deploys a placeholder page
   and a script that uploads a real SPA build.
@@ -41,24 +41,24 @@ justfile                          # project commands (just): setup, check, deplo
 infra/
   app.py                          # CDK app: builds the stacks for one environment (-c env=dev|test|prod)
   access_app.py                   # CDK app for the account-wide Takeoff-access stack (takeoff-admin only)
-  domain_app.py                   # CDK app for the account-wide Takeoff-domain stack in us-east-1 (takeoff-admin only, Stage 15)
+  domain_app.py                   # CDK app for the account-wide Takeoff-domain stack in us-east-1 (takeoff-admin only, Stage 16)
   cdk.json
   takeoff_infra/
     config.py                     # per-environment settings
     access.py                     # IAM managed policies only: Takeoff-cf-exec, Takeoff-boundary, takeoff-devops's policies
-    domain.py                     # hosted zones, CAA records and us-east-1 certificates (Stage 15)
+    domain.py                     # hosted zones, CAA records and us-east-1 certificates (Stage 16)
     stacks/
       site.py                     # S3 site bucket + CloudFront
       data.py                     # S3 data bucket
-      users.py                    # DynamoDB users table: approved addresses, authorised subs (Stage 5a)
-      auth.py                     # Cognito User Pool, IdPs, app clients, sign-in Lambda (Stage 5a)
+      users.py                    # DynamoDB users table: approved addresses, authorised subs (Stage 6)
+      auth.py                     # Cognito User Pool, IdPs, app clients, sign-in Lambda (Stage 6)
       api.py                      # HTTP API, JWT authorizer, API Lambda
       processing.py               # processing Lambda, SQS queue, failure-handler Lambda
       monitoring.py               # alarms, SNS topic
 lambdas/
   common/                         # shared by every Lambda: S3 key builders, IDs, status model
   api/                            # API Lambda
-  sign_in/                        # sign-in Lambda: Cognito's pre token generation trigger (Stage 5a)
+  sign_in/                        # sign-in Lambda: Cognito's pre token generation trigger (Stage 6)
   processing/                     # processing Lambda + Dockerfile
   failure_handler/                # failure-handler Lambda
 scripts/
@@ -96,7 +96,7 @@ Rules:
 - Tests sign in through a **test-only app client** with `ADMIN_USER_PASSWORD_AUTH`. That
   client exists in dev and test only.
 - `conftest.py` **refuses to run the integration suite with `--env prod`**. Prod has its own
-  non-destructive smoke tests (`tests/smoke/`, Stage 14).
+  non-destructive smoke tests (`tests/smoke/`, Stage 15).
 - **UK residency (NF-6)** is checked at every stage: an infra test fails if any stack is not
   pinned to `eu-west-2`, or if any template names another region (in an ARN, a replication
   rule or a cross-region reference), apart from the global services allowed by AD-22.
@@ -139,7 +139,7 @@ attach it (AD-17).
 **Development environment (AD-21):** WSL with Debian 13 ("trixie") or later, with the
 repository cloned into the Linux filesystem. **Tools needed there:** just, uv, Node.js (LTS),
 and AWS CLI v2 2.32.0 or later (for `aws login`), with the `takeoff` and `takeoff-admin`
-profiles configured inside WSL. Stage 9 adds Poppler (`poppler-utils`).
+profiles configured inside WSL. Stage 10 adds Poppler (`poppler-utils`).
 
 **Files**
 
@@ -376,7 +376,7 @@ Stage 2 switches it back on.
 with uv, with no Docker: the Lambda's packages are exported from `uv.lock` and installed for
 Linux arm64 (`uv pip install --target … --python-platform aarch64-manylinux_2_28
 --python-version 3.13 --only-binary :all:`), and the contents of `lambdas/` are copied next to
-them. boto3 is not bundled; the Lambda runtime provides it. The processing Lambda (Stage 10)
+them. boto3 is not bundled; the Lambda runtime provides it. The processing Lambda (Stage 11)
 is a container image and is packaged differently.
 
 **Python files**
@@ -624,11 +624,11 @@ DN-5).
     `StringLike s3:prefix users/*`.
 
   `ListBucket` is a bucket-level action, so it can't be limited to `users/*` by resource;
-  the condition does that. Stage 6 needs it to list a project folder, and S3 only returns
+  the condition does that. Stage 7 needs it to list a project folder, and S3 only returns
   `NoSuchKey` (not 403) for a missing `projects.json` when the caller may list the bucket.
-  Stage 6's integration tests confirm that a new user's `GET /v1/projects` gets an empty
-  list; if the prefix condition stops S3 returning `NoSuchKey`, Stage 6 drops the condition
-  (see "Check from Stage 3" in Stage 6).
+  Stage 7's integration tests confirm that a new user's `GET /v1/projects` gets an empty
+  list; if the prefix condition stops S3 returning `NoSuchKey`, Stage 7 drops the condition
+  (see "Check from Stage 3" in Stage 7).
   Update the module docstring (it says the Lambda has no data bucket access).
 - `lambdas/common/__init__.py`, `lambdas/common/ids.py`: `new_id()` returns a new ULID
   string; `is_valid_id(value)` accepts only 26-character Crockford base32 ULIDs (upper case)
@@ -643,7 +643,7 @@ DN-5).
   - `project_id`, `file_id`: valid ULIDs (`ids.is_valid_id`);
   - `page`: an integer from 1 to 20 (DA-6);
   - `name`: 1–64 characters of `a-z`, `0-9` and `-` (without `.json`, which the builder
-    adds). DN-11 may change this rule in Stage 7.
+    adds). DN-11 may change this rule in Stage 8.
 - `pyproject.toml`: `python-ulid` added to the `lambda` dependency group (so it is bundled
   with the Lambda), and `uv.lock` updated.
 - `infra/takeoff_infra/access.py`: `Takeoff-devops-scripts` gets, on the data buckets
@@ -675,7 +675,7 @@ DN-5).
   The
   `Api` entry gains `ApiFunction/ServiceRole/DefaultPolicy/Resource` (the Lambda's new S3
   policy), mapped to `test_api.py::test_list_projects_returns_empty_list` for now: no route
-  uses S3 until Stage 6. Stage 6 remaps it to a test that reads and writes `projects.json`.
+  uses S3 until Stage 7. Stage 7 remaps it to a test that reads and writes `projects.json`.
 - `tests/infra/test_data.py`, `tests/unit/test_ids.py`, `tests/unit/test_keys.py`,
   `tests/integration/test_data_bucket.py`: the tests below. In `tests/infra/test_api.py`,
   `test_lambda_role_has_no_s3_access` (Stage 1) is replaced by the S3 scope test below. In
@@ -762,7 +762,7 @@ In this order:
   `s3:GetBucketPolicyStatus` and other permissions it doesn't have.)
 - `curl $ApiOrigin/v1/projects` still returns `{"projects": []}`: the API still works after
   the Lambda's bundle and role changed. Nothing in `lambdas/api/` imports `common` or
-  `ulid` yet, so this doesn't show they load on Lambda; Stage 6 is the first stage that
+  `ulid` yet, so this doesn't show they load on Lambda; Stage 7 is the first stage that
   runs them there.
 
 ---
@@ -790,7 +790,7 @@ placeholder page gets a minimal sign-in and sign-out so the browser checks below
 before the real SPA exists.
 
 These stages decide who a user **is** (authentication). Anyone can sign up and sign in. Who may
-**use** Take-off (authorisation) is decided separately, in Stage 5a.
+**use** Take-off (authorisation) is decided separately, in Stage 6.
 
 **Setting up email sign-in.** There is nothing to register and no secret to store: Cognito
 holds the accounts and sends the emails, and all its settings are in
@@ -802,7 +802,7 @@ holds the accounts and sends the emails, and all its settings are in
    it confirms the account and marks the address as verified.
 3. The user signs in with the email address and password. *Forgot password* emails a reset code.
 
-The same set-up applies to test and prod (Stage 14); Stage 15 changes the sender to SES (AD-27).
+The same set-up applies to test and prod (Stage 15); Stage 16 changes the sender to SES (AD-27).
 
 **Python files**
 
@@ -814,7 +814,7 @@ The same set-up applies to test and prod (Stage 14); Stage 15 changes the sender
     - **Self sign-up on** (`self_sign_up_enabled=True`; CDK's default is off, which would
       break AU-4), with email addresses auto-verified (`auto_verify=AutoVerifiedAttrs(email=True)`).
     - **Email** from Cognito's default sender (`UserPoolEmail.with_cognito()`) in every
-      environment until Stage 15 (AD-27). Email addresses are verified with a **code**
+      environment until Stage 16 (AD-27). Email addresses are verified with a **code**
       (`VerificationEmailStyle.CODE`), and password reset is by email only
       (`AccountRecovery.EMAIL_ONLY`). The default sender allows about 50 emails a day for the
       whole account, so manual sign-up tests should use only a few addresses.
@@ -881,7 +881,7 @@ The same set-up applies to test and prod (Stage 14); Stage 15 changes the sender
       (`StringEquals aws:ResourceTag/takeoff:env prod`), so tests and scripts can't create,
       sign in as or delete prod users, or list them (their email addresses and names are
       personal data). Pool ARNs contain a random ID, so they can't be told apart by name.
-      Stage 14's smoke tests show the deny works on the real prod pool;
+      Stage 15's smoke tests show the deny works on the real prod pool;
     - for `set_idp_secrets.py` (Stage 4a), on `arn:aws:secretsmanager:eu-west-2:303770518256:secret:takeoff/*`:
       `secretsmanager:CreateSecret`, `secretsmanager:PutSecretValue` and
       `secretsmanager:DescribeSecret`. Not `GetSecretValue`: `takeoff-devops` can write the
@@ -938,7 +938,7 @@ In this order:
    to attach.
 3. `takeoff-devops`: `just deploy dev` creates the `Takeoff-dev-Auth` stack: the User Pool
    (Essentials feature plan), its domain and managed login branding and the two app clients.
-   No SES until Stage 15 (AD-27).
+   No SES until Stage 16 (AD-27).
 4. `just upload-site dev site_placeholder`, so `config.json` gets the sign-in settings and the
    placeholder gets its sign-in.
 5. `just integration dev`.
@@ -1040,7 +1040,7 @@ The redirect URI is Cognito's, not the SPA's `/auth/callback`: Google returns th
 Cognito, which then returns them to the SPA.
 
 1. **Create the project** `Take-off non-prod`, and add a second admin under *IAM & Admin > IAM*
-   (role Owner). The `Take-off` prod project is created in Stage 14.
+   (role Owner). The `Take-off` prod project is created in Stage 15.
 2. **Register the app:** open *Google Auth Platform* in that project and choose *Get started*.
    Enter the app name, the user support email and a contact email, and choose the audience
    *External*.
@@ -1071,7 +1071,7 @@ Until then Google shows `redirect_uri_mismatch`.
   reads a reference only when the resource it is in changes, so a reference to "the current
   version" would leave Cognito with the old secret after a rotation. A new version ID changes
   the template, so the next deploy updates the provider. An environment with no entry yet (test
-  and prod before Stage 14) still synthesises, with a placeholder version, but `deploy.py`
+  and prod before Stage 15) still synthesises, with a placeholder version, but `deploy.py`
   refuses to deploy it. Cognito returns the client secret to anyone allowed
   `DescribeIdentityProvider`; `takeoff-devops` isn't given that action.
 - `scripts/ops/set_idp_secrets.py` and a `just set-idp-secrets <env> <provider>` recipe: stores
@@ -1136,14 +1136,14 @@ In this order:
   (administrator, in the Cognito console). Sign out; *Sign in* shows the login page again (AU-5).
 - Sign in with Google and with an email account that use the same address, and confirm that two
   separate users exist (AU-6).
-- If Stage 5a is done: an approved Google user is shown as authorised, and one who isn't approved can
+- If Stage 6 is done: an approved Google user is shown as authorised, and one who isn't approved can
   sign in but is shown as not authorised.
 - **Check AD-29's assumption about *Testing* mode:** try to sign in to dev with a Google account
   that isn't a test user. AD-29 expects a refusal, but Google's documentation says the test-user
   list isn't needed when an app requests only `openid`, `email` and `profile`, which is all
   Take-off requests, so the sign-in will probably succeed. If it does, the list doesn't keep the
-  public out of dev and test. From Stage 5a, people who aren't approved in that environment
-  can sign in but can't use the API, which limits what that exposes. Before Stage 14, either
+  public out of dev and test. From Stage 6, people who aren't approved in that environment
+  can sign in but can't use the API, which limits what that exposes. Before Stage 15, either
   accept that and correct AD-29, or restrict sign-in itself (for example with a pre sign-up
   Lambda trigger), and record the decision.
 
@@ -1172,7 +1172,7 @@ differ. Use these values:
 1. **Create the prod app** `Take-off`: choose *Create App*, enter the name and a contact email,
    and pick the use case *Authenticate and request data from users with Facebook Login*. Choose
    the organisation's business portfolio if it has one. Leave the app in Development mode; Live
-   mode, business verification and app review are Stage 14 tasks. Add a second admin under the
+   mode, business verification and app review are Stage 15 tasks. Add a second admin under the
    app's roles (in Business Manager if the app is connected to a portfolio).
 2. **Create the dev test app:** in the prod app's dashboard, open the app selection menu at the
    top left, choose *Create Test App* and name it `Take-off dev`. It copies the prod app's
@@ -1240,17 +1240,20 @@ In this order:
   (administrator, in the Cognito console). Sign out; *Sign in* shows the login page again (AU-5).
 - A Facebook account with no role on the dev test app can't sign in to dev (AD-29).
 - Sign in with Facebook after unticking the email permission (*Edit access* in the Facebook
-  dialog): sign-in succeeds, and the Cognito user has no `email` (AD-30). Stage 5a keeps that
+  dialog): sign-in succeeds, and the Cognito user has no `email` (AD-30). Stage 6 keeps that
   sign-in working but refuses the user at the API. If the tester has
   already allowed it, first remove the app in Facebook's *Apps and Websites* settings.
 - Sign in with Facebook and with an email account that use the same address, and confirm that
   two separate users exist (AU-6).
-- If Stage 5a is done: an approved Facebook user is shown as authorised, and one who unticked the
+- If Stage 6 is done: an approved Facebook user is shown as authorised, and one who unticked the
   email permission can sign in but is shown as not authorised.
 
 ---
 
 ## Stage 5: API authentication
+
+**Status: complete (2026-11-29).** Deployed to dev (`take-off-backend` commit `3e513a5`); all the Stage 5
+automated tests and manual / sanity checks pass.
 
 **Goal:** every API route requires a valid access token from this environment's User Pool, and the
 caller's identity comes only from that token (AP-3, AD-33).
@@ -1296,7 +1299,7 @@ root of the API's host: `${apiOrigin}/v1/projects`. An SPA that reads
   code, for every request except `OPTIONS`. Powertools runs it for unknown paths too, so every path
   is covered without a route's author doing anything. It raises Powertools' `UnauthorizedError`,
   which the handlers in `errors.py` turn into the shared error shape; an error raised outside the
-  resolver would miss them. Stage 5a adds its check to the middleware.
+  resolver would miss them. Stage 6 adds its check to the middleware.
 - `site_placeholder/index.html`: after sign-in, calls `GET /v1/projects` with the access token and
   shows the status of the response. It uses `${apiOrigin}/v1/projects`. The automated tests sign in
   through the test client, so this is what shows that the SPA client's tokens work.
@@ -1351,9 +1354,9 @@ In this order:
   - `test_user`'s **ID token** returns 401, in the shared error shape.
   - `test_user`'s access token returns 200 and `{"projects": []}`, and 404 on an unknown path.
   - A 401 for a request from the site origin has the `Access-Control-Allow-Origin` header. AWS
-    doesn't document this for the authorizer's own 401s. Without the header, the SPA sees a network
-    error instead of a 401, and can't tell that it should refresh its token. If it fails, agree
-    with the front-end team how the SPA handles this before continuing.
+    doesn't document this for the authorizer's own 401s, but this test confirmed it in dev. Without
+    the header, the SPA would see a network error instead of a 401, and couldn't tell that it should
+    refresh its token.
   - A CORS preflight from the site origin still succeeds without a token.
 
 **Manual / sanity checks**
@@ -1369,11 +1372,11 @@ In this order:
 
 **Known limit:** API Gateway checks a token's signature and claims, not whether it has been revoked,
 so an access token can keep working for up to an hour after its user signs out or is deleted.
-`revoke-user` (Stage 5a) is the immediate control.
+`revoke-user` (Stage 6) is the immediate control.
 
 ---
 
-## Stage 5a: Authorisation
+## Stage 6: Authorisation
 
 **Goal:** AZ-1 to AZ-5 (AD-32 to AD-35). Only approved people can use Take-off. Signing in is not
 enough: the API refuses an authenticated user who isn't authorised. Authentication doesn't change,
@@ -1383,7 +1386,7 @@ so anyone can still sign up and sign in.
 - People can be approved **before** they first sign in.
 - Approving and removing people needs **no deploy**, and removal is **immediate**.
 
-This comes before Stage 6, so that no route that reads or writes user data exists without it.
+This comes before Stage 7, so that no route that reads or writes user data exists without it.
 
 **The table.** One per environment, `takeoff-<env>-users`, with string keys `pk` and `sk`:
 
@@ -1438,7 +1441,7 @@ Every read is strongly consistent.
 **Immediate removal.** The API keeps nothing between requests, so the first request after
 `revoke-user` finishes is refused, even with a valid token. What removal doesn't stop: a request
 already in progress, data already in the browser, and a presigned URL already issued, until it
-expires (image URLs last 5 minutes, Stage 12; keep the PDF upload's lifetime short too, Stage 8).
+expires (image URLs last 5 minutes, Stage 13; keep the PDF upload's lifetime short too, Stage 9).
 Removing someone doesn't delete their Cognito user or their data. If they are approved again, they
 see the same data as before.
 
@@ -1525,7 +1528,7 @@ return **503** with the code `service_unavailable`, so that a fault isn't shown 
 - `tests/resource_coverage.py`: the table maps to `test_users_table_settings`; the sign-in Lambda,
   its role, policy, log group and invoke permission to
   `test_approved_user_is_authorised_at_sign_in`; and the API Lambda's policy to
-  `test_approved_user_is_authorised_at_sign_in` (until Stage 6 remaps it).
+  `test_approved_user_is_authorised_at_sign_in` (until Stage 7 remaps it).
 - `tests/infra/test_users.py`, `tests/unit/test_users.py`, `tests/unit/test_sign_in.py`,
   `tests/unit/test_authorization.py`, `tests/unit/test_authorised_users.py` and
   `tests/integration/test_api_authorization.py`: the tests below.
@@ -1606,7 +1609,7 @@ In this order:
 
 ---
 
-## Stage 6: Projects
+## Stage 7: Projects
 
 **Goal:** DA-3, DA-5, DA-2, AD-6.
 
@@ -1620,7 +1623,7 @@ In this order:
 - `lambdas/api/validation.py`: project name rules (length, characters).
 - `tests/resource_coverage.py`: `ApiFunction/ServiceRole/DefaultPolicy/Resource` (the API
   Lambda's policy, with its S3 permissions from Stage 3, mapped to
-  `test_approved_user_is_authorised_at_sign_in` since Stage 5a) is remapped to the full-lifecycle
+  `test_approved_user_is_authorised_at_sign_in` since Stage 6) is remapped to the full-lifecycle
   test in `tests/integration/test_projects.py`, which reads, writes, lists and deletes under `users/{sub}/`.
 - `infra/takeoff_infra/access.py`: `Takeoff-devops-scripts` gets read access to the data
   buckets (`DATA_BUCKETS`, Stage 3), so the integration tests can check what the API wrote:
@@ -1675,7 +1678,7 @@ In this order:
 
 ---
 
-## Stage 7: JSON data files
+## Stage 8: JSON data files
 
 **Goal:** AP-1, AP-2, DA-4 (JSON files), AD-11.
 
@@ -1703,14 +1706,14 @@ In this order:
 
 ---
 
-## Stage 8: PDF upload
+## Stage 9: PDF upload
 
 **Goal:** DA-4 (PDFs), DA-6 size limit, AD-8.
 
 **Decide before this stage (DN-25):** how long upload and download links (presigned URLs) last. A
 user who is removed can keep using links they already have until those expire, and AZ-4 says that
 is within minutes. The upload lifetime isn't set yet. The download lifetime is assumed to be about
-5 minutes (AD-9, Stage 12) and should be confirmed at the same time.
+5 minutes (AD-9, Stage 13) and should be confirmed at the same time.
 
 **Python files**
 
@@ -1742,7 +1745,7 @@ is within minutes. The upload lifetime isn't set yet. The download lifetime is a
 
 ---
 
-## Stage 9: PDF-to-SVG rendering spike (local only)
+## Stage 10: PDF-to-SVG rendering spike (local only)
 
 **Goal:** settle P-2 and answer the open question on average SVG size before the processing
 code is built. Nothing is deployed.
@@ -1755,7 +1758,7 @@ between Poppler versions.
 
 - `lambdas/processing/render.py`: `render_page(pdf_path, page, out_path)` that wraps
   `pdftocairo -svg -f n -l n`, and `count_pages(pdf_path)`.
-- `scripts/dev/spike_render.py`: renders every fixture (generated in Stage 8) and prints
+- `scripts/dev/spike_render.py`: renders every fixture (generated in Stage 9) and prints
   time per page, SVG size per page, and peak memory.
 
 **AWS resources:** none.
@@ -1774,7 +1777,7 @@ between Poppler versions.
 
 ---
 
-## Stage 10: Image generation
+## Stage 11: Image generation
 
 **Goal:** DA-7, DA-6 page limit, NF-4, AD-7, P-4.
 
@@ -1787,7 +1790,7 @@ between Poppler versions.
   `status: processing`; checks page count (over 20 pages or invalid PDF → `failed`, delete
   the PDF); renders one page at a time; stops and cleans up when the 2-minute budget runs out;
   writes `status: ready` with `pages`. Unexpected errors (for example a missing object) are
-  **not** caught, so they reach the failure path in Stage 11.
+  **not** caught, so they reach the failure path in Stage 12.
 - `lambdas/common/status.py`: the `status.json` model and writer.
 - `infra/takeoff_infra/stacks/processing.py`: processing Lambda from the container image
   (arm64, 2 GB, 3-minute timeout, `retry_attempts=0`); S3 notification for keys ending in `.pdf`
@@ -1818,7 +1821,7 @@ between Poppler versions.
 
 ---
 
-## Stage 11: Processing failure handling
+## Stage 12: Processing failure handling
 
 **Goal:** a PDF never stays in `processing` (AD-10).
 
@@ -1854,7 +1857,7 @@ between Poppler versions.
 
 ---
 
-## Stage 12: Image download
+## Stage 13: Image download
 
 **Goal:** DA-8, AD-9.
 
@@ -1881,7 +1884,7 @@ between Poppler versions.
 
 ---
 
-## Stage 13: Monitoring, limits and tuning
+## Stage 14: Monitoring, limits and tuning
 
 **Goal:** know when something goes wrong, and keep the shared account's environments from
 affecting each other (AD-14).
@@ -1896,14 +1899,14 @@ affecting each other (AD-14).
 - `infra/takeoff_infra/stacks/api.py`: review the API throttling limits (AD-24) against the
   expected prod load before prod opens to users, and set them per environment if prod
   needs more.
-- **The sign-in Lambda (Stage 5a).** It catches its own errors so that sign-in continues, so its
+- **The sign-in Lambda (Stage 6).** It catches its own errors so that sign-in continues, so its
   Lambda errors alarm misses them: add a metric filter and alarm on its logged errors. An alarm on
   its duration warns before Cognito's 5-second limit. Any reserved concurrency must leave it enough
   (DN-14), because a throttled trigger fails sign-in.
 - **Sign-up abuse (review before prod opens, from Stage 4).** Self sign-up is open, and
   Cognito's default sender allows about 50 emails a day for the whole account (AD-27), so a
   person or bot repeatedly signing up on any environment's login page could use up the
-  allowance and block sign-ups and password resets in every environment. SES (Stage 15) raises
+  allowance and block sign-ups and password resets in every environment. SES (Stage 16) raises
   the limit but doesn't stop the abuse. Decide whether prod needs AWS WAF on the User Pool
   (rate-based rules, regional, extra cost and `wafv2` permissions in `Takeoff-cf-exec`) or the
   Plus feature plan's threat protection (AD-26), and record the decision.
@@ -1935,7 +1938,7 @@ affecting each other (AD-14).
 
 ---
 
-## Stage 14: test and prod environments
+## Stage 15: test and prod environments
 
 **Goal:** NF-5: three separate environments.
 
@@ -1950,9 +1953,9 @@ affecting each other (AD-14).
   sign-up, so uploading it to prod lets anyone who finds the URL create a prod account before
   launch. Before uploading to prod, decide: upload a placeholder without sign-in to prod (for
   example a `site_placeholder_prod/` page, or a switch in `upload_site.py`), or accept prod
-  sign-ups until Stage 15 and delete any unexpected accounts before launch. Either way,
-  Stage 5a means such accounts can't use the API unless their address is approved in prod.
-- **Authorised users (Stage 5a).** After each environment's first deploy, approve its users: test's
+  sign-ups until Stage 16 and delete any unexpected accounts before launch. Either way,
+  Stage 6 means such accounts can't use the API unless their address is approved in prod.
+- **Authorised users (Stage 6).** After each environment's first deploy, approve its users: test's
   with `just allow-user test <email>`; prod's by the administrator, with
   `just allow-user prod <email> <administrator profile>`, including the people who do the manual
   checks below. The smoke tests also check that `takeoff-devops` is refused `GetItem` on prod's
@@ -1965,19 +1968,19 @@ affecting each other (AD-14).
 - `scripts/dev/smoke_test.py`: runs the right suite for an environment (integration for dev and
   test, smoke for prod).
 - `infra/takeoff_infra/config.py`: final settings for test and prod (retain policies, no test
-  client in prod). Custom domains and SES email come in Stage 15.
+  client in prod). Custom domains and SES email come in Stage 16.
 
 **AWS resources**
 
-- Every stack from Stages 1–13 deployed as `Takeoff-test-*` and `Takeoff-prod-*`, using
+- Every stack from Stages 1–14 deployed as `Takeoff-test-*` and `Takeoff-prod-*`, using
   `scripts/dev/deploy.py` (prod asks for confirmation).
 - Google and Facebook set-up for test and prod, following Stages 4a and 4b with each
   environment's own domain prefix (`pf-takeoff-test`, `pf-takeoff-prod`) and the AD-29 split:
   test gets an OAuth client in `Take-off non-prod` and its own Facebook test app; prod gets the
   `Take-off` Google project (*In production*) and the `Take-off` Facebook app (Live). Store the
   values with `just set-idp-secrets <env> <provider>`, commit the version IDs, then deploy.
-- No SES yet: until Stage 15, prod uses Cognito's default email sender, which has a low daily
-  limit. Don't open prod to users before Stage 15 is done.
+- No SES yet: until Stage 16, prod uses Cognito's default email sender, which has a low daily
+  limit. Don't open prod to users before Stage 16 is done.
 
 **Automated tests**
 
@@ -1996,14 +1999,14 @@ affecting each other (AD-14).
 
 ---
 
-## Stage 15: Custom domain
+## Stage 16: Custom domain
 
 **Goal:** users reach the Take-off site and sign-in pages in prod through the project's own
 domain instead of the CloudFront and Cognito default domains (DN-4). The **test** environment
 uses the same pattern on a separate non-production domain, so every custom-domain setting is
 tried in test before prod. dev keeps the default domains.
 
-Open prod to users **after** this stage, not after Stage 14. The site's origin changes here,
+Open prod to users **after** this stage, not after Stage 15. The site's origin changes here,
 and browsers keep sign-in state and the SVG cache (AD-13) per origin, so users who started on
 the `cloudfront.net` domain would lose both and would have to update their bookmarks.
 
@@ -2054,7 +2057,7 @@ What is deliberately left out, to keep the stage simple (AD-22):
   sign-in fails there, because Cognito's callback URLs and the API's CORS origins list only the
   custom domain.
 
-  **Possible later addition (after Stage 15):** a CloudFront Function on the distribution's
+  **Possible later addition (after Stage 16):** a CloudFront Function on the distribution's
   viewer requests could return a 301 from `www.<domain>` and from the `cloudfront.net` address
   to the SPA host, keeping the path and query string. It would be about 15 lines of
   JavaScript, deployed with the `Site` stack from `eu-west-2` (no `us-east-1` bootstrap, no
@@ -2186,20 +2189,20 @@ the assumption is given; confirm it, or change the plan. When a decision is made
 
 | # | Decision | Needed by | Current assumption / options | Notes |
 | --- | --- | --- | --- | --- |
-| DN-3 | **PDF-to-SVG library** (P-2) | End of Stage 9 (before Stage 10) | Poppler `pdftocairo -svg`. | Poppler is GPL; running it as a separate program inside a hosted-only service is the basis for accepting it. Confirm this with whoever owns licensing. Java or Rust options would change AD-4. |
-| DN-4 | **Domain names**: the prod domain, and a separate non-production domain for test (and later, if wanted, dev) | Stage 15 (register both before it starts) | Stages 1–14 use the CloudFront and Cognito default domains; Stage 15 adds `<domain>` for prod and `<nonprod-domain>` for test, as in its domain pattern. | Affects CORS origins, Cognito callback URLs, Google/Facebook redirect URLs, and SES (AD-27). Prod should open to users only after Stage 15, because the site origin changes. |
-| DN-10 | **Project name rules** and **maximum projects per user** | Stage 6 | 1–100 characters, any printable characters; no project limit. | A limit keeps `projects.json` small and fast to rewrite. |
-| DN-11 | **JSON data file names and schemas** | Stage 7 | Accept any JSON object up to 1 MB until schemas are supplied. | Must come from the front-end team. Without schemas the API checks only size and JSON syntax. |
-| DN-12 | **Average SVG size** (open question) | End of Stage 9 | Measured in Stage 9. | Decides SVG storage and download costs, and whether AD-13 browser caching is enough. |
-| DN-13 | **Lambda memory sizes** (P-4) | Stage 13 | 2 GB processing, 512 MB API, 256 MB failure handler. | Set from Power Tuning results. |
-| DN-14 | **Reserved concurrency** for dev and test | Stage 13 | e.g. 10 per Lambda in dev and test. | Protects prod in the shared account (AD-14). Too low a value makes integration tests slow or flaky. |
-| DN-15 | **Cost targets**, **budget alert amount** and **alarm recipients** | Stage 13 | None yet. | Cost targets are an open question in the requirements. |
-| DN-16 | **Log retention** periods | Stage 1 (review in Stage 13) | 30 days in dev and test, 1 year in prod; applied to the API log groups from Stage 1. | May be driven by compliance needs (DN-18). |
-| DN-17 | **Availability targets, backup and retention** beyond 30-day S3 versioning | Stage 14 | S3 versioning only; no cross-region copy; no Cognito backup. | Cognito user pools can't be restored from a backup, so losing the prod pool means users must sign up again. `RETAIN` and deletion protection lower that risk. |
-| DN-18 | **Compliance**: GDPR data export, account deletion, privacy notice | Before prod launch | Not built. | Account deletion would delete the Cognito user, everything under `users/{sub}/`, the user's records in the users table and any approval of their address (Stage 5a). That's a new API route and stage. |
-| DN-19 | **Release process**: manual `cdk deploy` or a CI/CD pipeline, and how changes are promoted dev → test → prod | Stage 14 | Manual deploys from a developer machine. | A pipeline would run the infra and unit tests on every change and the integration suite before promotion. |
-| DN-24 | **Prod access at launch**: invitation-only or open to anyone who signs up | Before prod launch | Invitation-only, with users approved by the administrator (Stage 5a). | If many people are added, or by people without AWS access, an admin page would replace the script. |
-| DN-25 | **Lifetime of upload and download links** (presigned URLs) | Stage 8 | Upload: not set. Download: 5 minutes (AD-9, Stage 12). | Links already issued still work after a user is removed, so AZ-4 needs them to expire within minutes. The upload link must last long enough for a user on a slow connection to send a 20 MB PDF. |
+| DN-3 | **PDF-to-SVG library** (P-2) | End of Stage 10 (before Stage 11) | Poppler `pdftocairo -svg`. | Poppler is GPL; running it as a separate program inside a hosted-only service is the basis for accepting it. Confirm this with whoever owns licensing. Java or Rust options would change AD-4. |
+| DN-4 | **Domain names**: the prod domain, and a separate non-production domain for test (and later, if wanted, dev) | Stage 16 (register both before it starts) | Stages 1–15 use the CloudFront and Cognito default domains; Stage 16 adds `<domain>` for prod and `<nonprod-domain>` for test, as in its domain pattern. | Affects CORS origins, Cognito callback URLs, Google/Facebook redirect URLs, and SES (AD-27). Prod should open to users only after Stage 16, because the site origin changes. |
+| DN-10 | **Project name rules** and **maximum projects per user** | Stage 7 | 1–100 characters, any printable characters; no project limit. | A limit keeps `projects.json` small and fast to rewrite. |
+| DN-11 | **JSON data file names and schemas** | Stage 8 | Accept any JSON object up to 1 MB until schemas are supplied. | Must come from the front-end team. Without schemas the API checks only size and JSON syntax. |
+| DN-12 | **Average SVG size** (open question) | End of Stage 10 | Measured in Stage 10. | Decides SVG storage and download costs, and whether AD-13 browser caching is enough. |
+| DN-13 | **Lambda memory sizes** (P-4) | Stage 14 | 2 GB processing, 512 MB API, 256 MB failure handler. | Set from Power Tuning results. |
+| DN-14 | **Reserved concurrency** for dev and test | Stage 14 | e.g. 10 per Lambda in dev and test. | Protects prod in the shared account (AD-14). Too low a value makes integration tests slow or flaky. |
+| DN-15 | **Cost targets**, **budget alert amount** and **alarm recipients** | Stage 14 | None yet. | Cost targets are an open question in the requirements. |
+| DN-16 | **Log retention** periods | Stage 1 (review in Stage 14) | 30 days in dev and test, 1 year in prod; applied to the API log groups from Stage 1. | May be driven by compliance needs (DN-18). |
+| DN-17 | **Availability targets, backup and retention** beyond 30-day S3 versioning | Stage 15 | S3 versioning only; no cross-region copy; no Cognito backup. | Cognito user pools can't be restored from a backup, so losing the prod pool means users must sign up again. `RETAIN` and deletion protection lower that risk. |
+| DN-18 | **Compliance**: GDPR data export, account deletion, privacy notice | Before prod launch | Not built. | Account deletion would delete the Cognito user, everything under `users/{sub}/`, the user's records in the users table and any approval of their address (Stage 6). That's a new API route and stage. |
+| DN-19 | **Release process**: manual `cdk deploy` or a CI/CD pipeline, and how changes are promoted dev → test → prod | Stage 15 | Manual deploys from a developer machine. | A pipeline would run the infra and unit tests on every change and the integration suite before promotion. |
+| DN-24 | **Prod access at launch**: invitation-only or open to anyone who signs up | Before prod launch | Invitation-only, with users approved by the administrator (Stage 6). | If many people are added, or by people without AWS access, an admin page would replace the script. |
+| DN-25 | **Lifetime of upload and download links** (presigned URLs) | Stage 9 | Upload: not set. Download: 5 minutes (AD-9, Stage 13). | Links already issued still work after a user is removed, so AZ-4 needs them to expire within minutes. The upload link must last long enough for a user on a slow connection to send a 20 MB PDF. |
 
 ---
 

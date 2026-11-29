@@ -41,7 +41,7 @@ One DynamoDB table per environment, `takeoff-<env>-users`, with string keys `pk`
 - The API can read only `AUTH#` records, which contain no email address.
 - An authorised record is written only in a transaction that checks the address is still approved,
   and removal deletes the approval **before** the authorised records. The order of every step is in
-  Stage 5a of [`../development-plan.md`](../development-plan.md).
+  Stage 6 of [`../development-plan.md`](../development-plan.md).
 
 ## Project list (`projects.json`)
 
