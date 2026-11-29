@@ -5,7 +5,8 @@ or changed, the AWS resources created or configured, and the tests that show the
 done. It implements [`high-level-requirements.md`](high-level-requirements.md) and the
 decisions in [`architecture/decisions.md`](architecture/decisions.md).
 
-Each stage is deployed to **dev** and its tests pass there before the next stage starts.
+Each stage is deployed to **dev** and its tests pass there before the next stage starts, except
+Stages 4a and 4b (Google and Facebook sign-in), which are deferred and must be done by Stage 14.
 The **test** and **prod** environments are set up in Stage 14 (AD-14: all three live in one
 AWS account).
 
@@ -403,7 +404,7 @@ is a container image and is packaged differently.
     CloudFormation names them after the stack (`Takeoff-<env>-Api-…`), which is what the
     `Takeoff-*` log-group permissions below expect; a name such as `/aws/lambda/…` or
     `/aws/apigateway/…` would fall outside them;
-  - outputs `ApiUrl` and `AccessLogGroupName`.
+  - outputs `ApiUrl` (Stage 5 removes its trailing slash) and `AccessLogGroupName`.
 - `infra/takeoff_infra/environment.py`: `build_stacks` adds the Api stack
   (`Takeoff-<env>-Api`).
 - `infra/takeoff_infra/access.py`:
@@ -501,7 +502,8 @@ built and deployed.
   old files under `_app/immutable/` (a browser with the previous `index.html` still open may
   load them, and they never change); writes
   `config.json` with the settings that exist so far (in Stage 2 `environment`, the environment
-  name, and `apiUrl`, from the Api stack's `ApiUrl` output; Stage 4 adds the Cognito details);
+  name, and `apiUrl`, from the Api stack's `ApiUrl` output (without a trailing slash from Stage 5);
+  Stage 4 adds the Cognito details);
   and invalidates CloudFront.
 - `infra/takeoff_infra/stacks/api.py`: adds CORS on the HTTP API for the site origin (and
   `http://localhost:5173` in dev only), and an `OPTIONS /{proxy+}` route to the same Lambda.
@@ -1014,7 +1016,8 @@ In this order:
 
 ## Stage 4a: Google sign-in
 
-**Status: not started.** The Google provider, `set_idp_secrets.py` and their tests were written with
+**Status: deferred (2026-11-29)** until after Stage 5 or later; no later stage's code depends on it.
+The Google provider, `set_idp_secrets.py` and their tests were written with
 Stage 4, with the provider switched off. The only code change left is `PROVIDERS` and
 `IDP_PROVIDERS`, below.
 
@@ -1131,6 +1134,8 @@ In this order:
   (administrator, in the Cognito console). Sign out; *Sign in* shows the login page again (AU-5).
 - Sign in with Google and with an email account that use the same address, and confirm that two
   separate users exist (AU-6).
+- If Stage 5a is done: an approved Google user is shown as authorised, and one who isn't approved can
+  sign in but is shown as not authorised.
 - **Check AD-29's assumption about *Testing* mode:** try to sign in to dev with a Google account
   that isn't a test user. AD-29 expects a refusal, but Google's documentation says the test-user
   list isn't needed when an app requests only `openid`, `email` and `profile`, which is all
@@ -1144,7 +1149,8 @@ In this order:
 
 ## Stage 4b: Facebook sign-in
 
-**Status: not started.** The Facebook provider and its tests were written with Stage 4, with the
+**Status: deferred (2026-11-29)** until after Stage 5 or later; no later stage's code depends on it.
+The Facebook provider and its tests were written with Stage 4, with the
 provider switched off. The code changes left are `PROVIDERS` and `IDP_PROVIDERS`, and the Graph API
 version with its test, below.
 
@@ -1237,48 +1243,124 @@ In this order:
   already allowed it, first remove the app in Facebook's *Apps and Websites* settings.
 - Sign in with Facebook and with an email account that use the same address, and confirm that
   two separate users exist (AU-6).
+- If Stage 5a is done: an approved Facebook user is shown as authorised, and one who unticked the
+  email permission can sign in but is shown as not authorised.
 
 ---
 
 ## Stage 5: API authentication
 
 **Goal:** every API route requires a valid access token from this environment's User Pool, and the
-caller's identity comes only from that token (AP-3).
+caller's identity comes only from that token (AP-3, AD-33).
+
+**Before this stage:** Stage 4 is deployed. Stages 4a and 4b aren't needed. `Takeoff-cf-exec` already
+allows what the authorizer needs, so there is no `just deploy-access`. Tell the front-end team that
+the SPA sends its **access token** as the bearer token (AD-33), and that `apiUrl` loses its trailing
+slash (below).
+
+**API URL.** `ApiUrl`, and `apiUrl` in `config.json`, hold the scheme and host name of the API only,
+with **no trailing slash**: `https://<api id>.execute-api.eu-west-2.amazonaws.com`. The API has its
+own host name, different from the SPA's. Callers add a path that starts with `/`, meaning from the
+root of the API's host: `${apiUrl}/v1/projects`. An SPA that uses `apiUrl + "v1/projects"` must change.
 
 **Python files**
 
-- `infra/takeoff_infra/stacks/api.py`: adds a JWT authorizer on the User Pool (SPA client
-  audience, plus the test client in dev and test) on the `$default` route (Stage 1). The
-  `OPTIONS /{proxy+}` preflight route (Stage 2) gets no authorizer, because browsers send
-  preflights without a token. Callers send their **access token** as the bearer token; API Gateway
-  checks its `client_id` against the audience (AD-33). The route requires no scopes, because the test
-  client's tokens don't have the SPA's scopes.
+- `infra/takeoff_infra/stacks/auth.py`: the test app client becomes an attribute (`test_client`,
+  `None` in prod), as `user_pool` and `spa_client` already are.
+- `infra/takeoff_infra/environment.py`: passes the User Pool and the app clients to `ApiStack`. Their
+  IDs are generated, so unlike the data bucket they can't be referred to by name: CDK adds
+  CloudFormation exports to Auth, which Api imports. This also makes Api depend on Auth.
+- `infra/takeoff_infra/stacks/api.py`:
+  - a JWT authorizer (`HttpUserPoolAuthorizer`, ID `JwtAuthorizer`) on the User Pool, with the SPA client as audience,
+    plus the test client in dev and test. API Gateway checks the access token's `client_id` against
+    the audience. No scopes are required, because the test client's tokens don't have the SPA's;
+  - it is the API's `default_authorizer`, because the `$default` route is made by
+    `default_integration` and can't be given an authorizer of its own;
+  - the `OPTIONS /{proxy+}` preflight route (Stage 2) would inherit it, so that route sets
+    `HttpNoneAuthorizer`: browsers send preflights without a token;
+  - the `ApiUrl` output becomes `http_api.api_endpoint`, which has no trailing slash, instead of
+    `stage.url`. It is right only for the `$default` stage, which adds no path;
+  - the access log gets `"authorizerError": "$context.authorizer.error"`, which shows why a token was
+    refused.
 - `lambdas/api/auth.py`: `caller_sub(event)` reads `sub` **only** from the authorizer's JWT
-  claims, and refuses with 401 any token whose `token_use` isn't `access` (the authorizer also
-  accepts ID tokens from the same client).
-- `tests/integration/test_api.py`: the Stage 1 tests now send a `test_user` access token.
+  claims. It refuses with 401 (code `unauthorized`, in the shared error shape) if there are no
+  claims or no `sub`, or if `token_use` isn't `access` (the authorizer also accepts ID tokens
+  from the same client).
+- `lambdas/api/handler.py`: a resolver middleware (`app.use`) calls `caller_sub` before any route
+  code, for every request except `OPTIONS`. Powertools runs it for unknown paths too, so every path
+  is covered without a route's author doing anything. It raises Powertools' `UnauthorizedError`,
+  which the handlers in `errors.py` turn into the shared error shape; an error raised outside the
+  resolver would miss them. Stage 5a adds its check to the middleware.
+- `site_placeholder/index.html`: after sign-in, calls `GET /v1/projects` with the access token and
+  shows the status of the response. It uses `${apiUrl}/v1/projects`. The automated tests sign in through the test client, so this is
+  what shows that the SPA client's tokens work.
+- `tests/resource_coverage.py`: the authorizer (`HttpApi/JwtAuthorizer/Resource`) maps to
+  `test_api_auth.py::test_no_token_is_401`.
+- Existing tests that change:
+  - `tests/infra/test_api.py`: `test_no_authorizer_yet` is replaced by the authorizer tests below;
+  - `tests/infra/test_api.py`: `test_outputs` also checks that `ApiUrl` is the API's endpoint, with no
+    trailing slash;
+  - `tests/unit/test_upload_site.py`: the sample `ApiUrl` has no trailing slash;
+  - `tests/infra/test_auth.py`: `test_outputs` requires the named outputs but allows CDK's generated
+    exports (`ExportsOutput…`);
+  - `tests/unit/test_api_handler.py`: the events carry an access token's claims, apart from the
+    `OPTIONS` events;
+  - `tests/integration/test_api.py`: the Stage 1 tests and
+    `test_simple_request_from_site_origin_gets_cors_header` (Stage 2) send a `test_user` access
+    token. It no longer strips a slash from `ApiUrl`. Its 429-retry helper moves to a module shared with `test_api_auth.py`, and its
+    "unauthenticated skeleton" docstring is updated.
 
-**AWS resources**
+**AWS resources:** a JWT authorizer on the existing HTTP API, and exports on the Auth stack.
 
-- JWT authorizer on the existing HTTP API.
+In this order:
+
+1. `just check`.
+2. `takeoff-devops`: `just deploy dev` adds the exports to Auth, then the authorizer to the API, and
+   changes the `ApiUrl` output.
+3. `just upload-site dev site_placeholder`, so `config.json` gets the new `apiUrl`. Until then
+   `tests/integration/test_site.py` fails, because it compares the two.
+4. `just integration dev`.
+5. The manual / sanity checks below.
 
 **Automated tests**
 
-- Infra: the only routes are still `$default` and `OPTIONS /{proxy+}`; `$default` has the
-  JWT authorizer, with the right issuer and audiences per environment (no test client
-  audience in prod), and `OPTIONS /{proxy+}` has none.
-- Unit: `caller_sub` uses the JWT claims and ignores any `sub` in headers, query or body; it
-  refuses an ID token's claims and claims with no `token_use`.
-- Integration (`tests/integration/test_api_auth.py`):
-  - No token returns 401; a malformed token returns 401; an expired token returns 401; an ID token
-    returns 401.
-  - A token from another environment's User Pool returns 401.
-  - A valid access token returns 200 and `{"projects": []}`.
+- Infra (`tests/infra/test_api.py`): the only routes are still `$default` and `OPTIONS /{proxy+}`;
+  `$default` has the JWT authorizer, with this environment's User Pool as issuer, the right
+  audiences (the SPA client, and the test client in dev and test only) and no scopes;
+  `OPTIONS /{proxy+}` has none; Api depends on Auth.
+- Unit (`tests/unit/test_api_auth.py`): `caller_sub` uses the JWT claims and ignores any `sub` in
+  headers, query or body; it refuses an ID token's claims, claims with no `token_use`, claims with
+  no `sub`, and an event with no claims.
+- Unit (`tests/unit/test_api_handler.py`): without an access token's claims, every registered route
+  and an unknown path give 401 and `unauthorized` in the shared error shape, and no route code
+  runs; `OPTIONS` still returns 204.
+- Integration (`tests/integration/test_api_auth.py`), retrying on 429 as in Stage 1:
+  - `test_no_token_is_401`: no token returns 401.
+  - A malformed token returns 401. So does a token with the real claims but signed with another
+    key. It keeps the real token's `kid` header: an unknown `kid` could be refused before the
+    signature is checked.
+  - `test_user`'s **ID token** returns 401, in the shared error shape.
+  - `test_user`'s access token returns 200 and `{"projects": []}`, and 404 on an unknown path.
+  - A 401 for a request from the site origin has the `Access-Control-Allow-Origin` header. AWS
+    doesn't document this for the authorizer's own 401s. Without the header, the SPA sees a network
+    error instead of a 401, and can't tell that it should refresh its token. If it fails, agree
+    with the front-end team how the SPA handles this before continuing.
   - A CORS preflight from the site origin still succeeds without a token.
 
 **Manual / sanity checks**
 
 - `curl $ApiUrl/v1/projects` returns 401.
+- `apiUrl` in the site's `config.json` has no trailing slash.
+- In a browser, sign in on the placeholder page: it shows that the API call returned 200. After
+  signing out, the page makes no call.
+- **Expired token:** copy the access token from the browser's session storage, and after more than
+  an hour send it with `curl -H "Authorization: Bearer <token>"`: it returns 401. (Automated tests
+  can't do this: tokens last an hour, and changing the expiry breaks the signature.) Don't keep the
+  token anywhere else.
+
+**Known limit:** API Gateway checks a token's signature and claims, not whether it has been revoked,
+so an access token can keep working for up to an hour after its user signs out or is deleted.
+`revoke-user` (Stage 5a) is the immediate control.
 
 ---
 
@@ -1394,10 +1476,10 @@ return **503** with the code `service_unavailable`, so that a fault isn't shown 
   - `email_verified` is read as true only for `true` or the string `"true"`.
 - `lambdas/api/authorization.py`: checks the caller's `sub` (from `caller_sub`) with a strongly
   consistent read.
-- `lambdas/api/handler.py`: checks authorisation before any routing, for every request except
-  `OPTIONS` (preflights carry no token and get an empty response). A new route is therefore
-  covered without its author doing anything, and unknown paths get 403, not 404, for an
-  unauthorised caller. Each refusal is logged with the caller's `sub`.
+- `lambdas/api/handler.py`: the Stage 5 middleware checks authorisation straight after
+  `caller_sub`, before any route code, for every request except `OPTIONS` (preflights carry no token and get an empty
+  response). A new route is therefore covered without its author doing anything, and unknown paths
+  get 403, not 404, for an unauthorised caller. Each refusal is logged with the caller's `sub`.
 - `lambdas/api/errors.py`: 503 gets the code `service_unavailable`.
 - `scripts/ops/authorised_users.py` and the recipes `just allow-user <env> <email> [profile]`,
   `just revoke-user <env> <email> [profile]` and `just list-users <env> [profile]` (the profile
@@ -1422,8 +1504,8 @@ return **503** with the code `service_unavailable`, so that a fault isn't shown 
   The `Takeoff-access` template gains no new resource type, so `TakeoffAppPlatform` doesn't change.
   The administrator's own permissions, managed outside this project (AD-17), must include the item
   actions and `Query` on prod's table. `takeoff-admin` gets no access.
-- `site_placeholder/index.html`: after sign-in, calls `GET /v1/projects` with the access token and
-  shows whether the account is authorised, so the browser checks can be done.
+- `site_placeholder/index.html`: shows whether the account is authorised, from the API call added in
+  Stage 5 (403 and `access_denied` means not), so the browser checks can be done.
 - `pyproject.toml`: `moto` gets the `dynamodb` extra; `uv.lock` updated.
 - `tests/cognito_users.py` and `tests/conftest.py`: `test_user` and `second_test_user` are approved
   before they sign in, with the script's own functions, so the tests in later stages don't change.
@@ -1504,12 +1586,11 @@ In this order:
 
 **Manual / sanity checks**
 
-- In a browser, an approved email account, Google user and Facebook user are each shown as
-  authorised.
+- In a browser, an approved email account is shown as authorised. (Google and Facebook are checked
+  in Stages 4a and 4b, whichever is done later.)
 - Someone who isn't approved can sign in, is shown as not authorised, and can sign out.
 - Approve an address that has never signed up, then sign up with it: it is authorised at first
   sign-in.
-- A Facebook user who unticked the email permission can sign in, and is shown as not authorised.
 - Remove a tester while they are signed in: their next request is refused, with no deploy. Approve
   them again, and they see the same data as before.
 - `just list-users dev` shows the expected people.
@@ -1869,7 +1950,9 @@ affecting each other (AD-14).
   users table.
 - `tests/integration/test_environment_isolation.py`: compares the stack outputs of all
   environments and checks that no bucket, table, User Pool, API or Lambda is shared, and that each
-  Lambda role cannot reach another environment's bucket (IAM policy simulator).
+  Lambda role cannot reach another environment's bucket (IAM policy simulator). It also checks that
+  an access token from test's User Pool gets 401 from dev's API, and the other way round (Stage 5
+  couldn't, with only dev deployed).
 - `scripts/dev/smoke_test.py`: runs the right suite for an environment (integration for dev and
   test, smoke for prod).
 - `infra/takeoff_infra/config.py`: final settings for test and prod (retain policies, no test
