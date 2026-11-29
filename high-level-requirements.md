@@ -31,11 +31,26 @@ constraint affects which third-party software licences are acceptable.
   with Google and with an email account that use the same email address gives two separate
   accounts with separate data.
 
+### Authorisation
+
+- **AZ-1** Signing in is not enough to use Take-off: only **approved** users can use the API. Any
+  other user can still sign in and sign out, and is told that their account has no access.
+- **AZ-2** Access is managed by **email address**. Every account with a trusted email address that
+  is approved is authorised: for an email or Google account, one that is verified; for a Facebook
+  account, the one Facebook supplies. An account with no email address (possible with Facebook) is
+  never authorised, but can still sign in.
+- **AZ-3** People can be approved **before** they first sign in.
+- **AZ-4** Approving and removing people needs no deployment. Removal takes effect **immediately**,
+  even for a user who is signed in, apart from download and upload links already issued, which
+  expire within minutes.
+- **AZ-5** Each environment has its own approved users. Only the administrator manages prod's.
+
 ### API
 
 - **AP-1** The SPA saves user data to the server through an API.
 - **AP-2** The SPA retrieves the user's previously saved data through the API.
 - **AP-3** Every API call is authenticated. Calls without a valid credential are rejected.
+  Calls from users who aren't authorised (AZ-1) are refused.
 
 ### Data
 

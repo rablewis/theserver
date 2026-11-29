@@ -49,13 +49,15 @@ infra/
     stacks/
       site.py                     # S3 site bucket + CloudFront
       data.py                     # S3 data bucket
-      auth.py                     # Cognito User Pool, IdPs, app clients
+      users.py                    # DynamoDB users table: approved addresses, authorised subs (Stage 5a)
+      auth.py                     # Cognito User Pool, IdPs, app clients, sign-in Lambda (Stage 5a)
       api.py                      # HTTP API, JWT authorizer, API Lambda
       processing.py               # processing Lambda, SQS queue, failure-handler Lambda
       monitoring.py               # alarms, SNS topic
 lambdas/
   common/                         # shared by every Lambda: S3 key builders, IDs, status model
   api/                            # API Lambda
+  sign_in/                        # sign-in Lambda: Cognito's pre token generation trigger (Stage 5a)
   processing/                     # processing Lambda + Dockerfile
   failure_handler/                # failure-handler Lambda
 scripts/
@@ -160,7 +162,7 @@ profiles configured inside WSL. Stage 9 adds Poppler (`poppler-utils`).
 
   Recipes only call the scripts; safety checks such as the prod confirmation stay in
   `deploy.py`. Each later stage adds a recipe for every script it adds (for example
-  `just make-test-pdfs`, `just upload-site <env> <build dir>`, `just set-idp-secrets <env>`,
+  `just make-test-pdfs`, `just upload-site <env> <build dir>`, `just set-idp-secrets <env> <provider>`,
   `just power-tune`, `just smoke <env>`).
 
 - `pyproject.toml`, `uv.lock` and `.python-version` (AD-18): runtime dependencies `aws-cdk-lib`,
@@ -761,44 +763,44 @@ In this order:
 
 ---
 
-## Stage 4: Authentication
+## Stage 4: Authentication (Cognito, email accounts)
 
-**Status: partially done (2026-11-28).** The code and tests are written (not yet committed in
-`take-off-backend`), and the infra and unit tests pass. Nothing is deployed, so the integration
-tests and the manual / sanity checks have not been run. **Next:** the Google set-up for dev (see
-"Before this stage"), then the Facebook set-up, then step 3 onwards under "AWS resources".
+**Status: partially done (2026-11-29).** The code and tests are written, with each external provider
+switched on by its own stage (see "Identity providers" below), and the infra and unit tests pass.
+Nothing is deployed, so the integration tests and the manual / sanity checks have not been run.
+**Next:** the steps under "AWS resources".
 
-**Goal:** AU-1 to AU-6 (AD-5), with the pool settings in AD-26 to AD-31.
+**Goal:** AU-1, AU-4, AU-5 and AU-6 (AD-5), with the pool settings in AD-26 to AD-28, AD-30 and
+AD-31. Sign-in has three providers, each set up, deployed and tested on its own:
 
-Stage 4 creates the sign-in service only: the API stays unauthenticated until Stage 5, and AU-1
-(nothing but the sign-in page without signing in) is enforced by the SPA. The placeholder page
-gets a minimal sign-in and sign-out so the browser checks below can be done before the real SPA
-exists.
+| Stage | Provider | Requirement | Set-up outside AWS |
+| --- | --- | --- | --- |
+| 4 | Cognito, with the user's email address and a password | AU-4 | None |
+| 4a | Google | AU-2 | Google Cloud project and OAuth client |
+| 4b | Facebook | AU-3 | Meta app and test app |
 
-**Before this stage.**
+Stages 4a and 4b update the User Pool and the SPA app client in place. They don't replace them,
+so users created in Stage 4 are kept.
 
-- **Check the Cognito domain prefix is free.** It is `pf-takeoff-<env>` (AD-31), so
-  `pf-takeoff-dev` in dev, and is part of every redirect URL below. Check before the Google and
-  Facebook set-up, for all three environments:
-  `Resolve-DnsName pf-takeoff-<env>.auth.eu-west-2.amazoncognito.com -Type A` fails with
-  `DNS name does not exist` if the prefix is free. This doesn't reserve it.
-- **Confirm the callback and sign-out paths** (`/auth/callback` and `/`, see the SPA client
-  below) with the front-end team.
-- **Google and Facebook set-up for dev (outside AWS, AD-29)**, owned by an organisation account
-  with a second admin. Each client or app allows dev's Cognito redirect URL,
-  `https://pf-takeoff-dev.auth.eu-west-2.amazoncognito.com/oauth2/idpresponse` (the prefix is set in
-  config, so this can be done before the deploy):
-  - **Google:** the `Take-off non-prod` Google Cloud project, with its OAuth consent screen left
-    in *Testing*, `amazoncognito.com` added to its **Authorized domains**, and the people who
-    will test sign-in added as test users; and an OAuth client (web application) for dev with
-    the redirect URL under **Authorized redirect URIs**. The `Take-off` prod project is created
-    in Stage 14.
-  - **Facebook:** the Take-off prod app (created now but not made Live; Live mode is a Stage 14
-    task), and a test app for dev linked to it. A test app copies the prod app's settings only
-    when it is created, so set these **on the dev test app itself**: add the **Facebook Login**
-    product, set **App Domains** to `pf-takeoff-dev.auth.eu-west-2.amazoncognito.com`, and add the
-    redirect URL under Facebook Login's **Valid OAuth Redirect URIs**. Add the people who will
-    test sign-in as testers on the dev test app.
+Stages 4, 4a and 4b create the sign-in service only: the API stays unauthenticated until
+Stage 5, and AU-1 (nothing but the sign-in page without signing in) is enforced by the SPA. The
+placeholder page gets a minimal sign-in and sign-out so the browser checks below can be done
+before the real SPA exists.
+
+These stages decide who a user **is** (authentication). Anyone can sign up and sign in. Who may
+**use** Take-off (authorisation) is decided separately, in Stage 5a.
+
+**Setting up email sign-in.** There is nothing to register and no secret to store: Cognito
+holds the accounts and sends the emails, and all its settings are in
+`infra/takeoff_infra/stacks/auth.py`. It works as follows:
+
+1. The user chooses *Sign up* on the managed login page and enters an email address and a
+   password (AD-28).
+2. Cognito emails a verification code, from `no-reply@verificationemail.com` (AD-27). Entering
+   it confirms the account and marks the address as verified.
+3. The user signs in with the email address and password. *Forgot password* emails a reset code.
+
+The same set-up applies to test and prod (Stage 14); Stage 15 changes the sender to SES (AD-27).
 
 **Python files**
 
@@ -825,29 +827,17 @@ exists.
       is optional and mutable (`StandardAttribute(required=False, mutable=True)`).
   - **Domain**: a Cognito prefix domain `pf-takeoff-<env>` (AD-31), set per environment in
     `config.py` (`cognito_domain_prefix`), with managed login version 2
-    (`managed_login_version=ManagedLoginVersion.NEWER_MANAGED_LOGIN`, AD-26). Prefixes are
-    shared by every AWS account in the region, so the deploy fails if another account has
-    taken it. Version 2 shows nothing until the app client has a
+    (`managed_login_version=ManagedLoginVersion.NEWER_MANAGED_LOGIN`, AD-26). Version 2 shows nothing until the app client has a
     **managed login branding** (`CfnManagedLoginBranding` with
     `use_cognito_provided_values=True`), which the stack creates for the SPA client.
-  - **Identity providers** (AD-29, AD-30), with the client ID and secret read from Secrets
-    Manager at deploy time (`SecretValue.secrets_manager("takeoff/<env>/google",
-    json_field=…, version_id=…)`), so the template holds only `{{resolve:secretsmanager:…}}`
-    references, never a secret. Each reference names a **specific secret version**, from
-    `infra/idp_secret_versions.json`: CloudFormation reads a reference only when the resource
-    it is in changes, so a reference to "the current version" would leave Cognito with the old
-    secret after a rotation. A new version ID changes the template, so the next deploy updates
-    the provider. An environment with no entry yet (test and prod before Stage 14) still
-    synthesises, with a placeholder version, but `deploy.py` refuses to deploy it.
-    - Google requests `openid email profile` and maps `email`, `email_verified` and `name`;
-    - Facebook requests `public_profile,email` and maps `email` and `name`.
-
-    A Facebook user without an email address can still sign in, and the SPA must cope with
-    tokens that have no `email` claim (tell the front-end team). Cognito returns the client
-    secret to anyone allowed `DescribeIdentityProvider`; `takeoff-devops` isn't given that
-    action.
+  - **Identity providers:** Cognito only in this stage. `PROVIDERS` in
+    `infra/takeoff_infra/idp_secrets.py` (and its copy `IDP_PROVIDERS` in
+    `scripts/dev/deploy.py`) lists the external providers that are switched on, in every
+    environment: `()` in this stage, `("google",)` from Stage 4a and `("google", "facebook")`
+    from Stage 4b. The stack creates only the providers listed, and `deploy.py` needs stored
+    secrets only for those, so with none listed it deploys without any.
   - **SPA app client**: no secret; the authorization-code grant with PKCE only; scopes
-    `openid email profile`; identity providers Cognito, Google and Facebook; no account
+    `openid email profile`; identity providers Cognito plus those in `PROVIDERS`; no account
     linking (AU-6). Callback URL `<site origin>/auth/callback` and sign-out URL
     `<site origin>/`, plus the same paths on `http://localhost:5173` in dev only. Confirm
     the two paths with the front-end team before deploying: Cognito matches them exactly.
@@ -876,7 +866,8 @@ exists.
       shows any refusal);
     - `secretsmanager:GetSecretValue` and `secretsmanager:DescribeSecret` on
       `arn:aws:secretsmanager:eu-west-2:303770518256:secret:takeoff/*`, so CloudFormation can
-      resolve the identity providers' secret references.
+      resolve the identity providers' secret references (used from Stage 4a; granted here so
+      that Stages 4a and 4b need no `just deploy-access`).
   - `Takeoff-boundary`: unchanged (no Lambda or role uses Cognito or Secrets Manager).
   - `Takeoff-devops-scripts`, limited to `eu-west-2`, above the region deny:
     - for the test-user fixture and the integration tests, on
@@ -889,7 +880,7 @@ exists.
       sign in as or delete prod users, or list them (their email addresses and names are
       personal data). Pool ARNs contain a random ID, so they can't be told apart by name.
       Stage 14's smoke tests show the deny works on the real prod pool;
-    - for `set_idp_secrets.py`, on `arn:aws:secretsmanager:eu-west-2:303770518256:secret:takeoff/*`:
+    - for `set_idp_secrets.py` (Stage 4a), on `arn:aws:secretsmanager:eu-west-2:303770518256:secret:takeoff/*`:
       `secretsmanager:CreateSecret`, `secretsmanager:PutSecretValue` and
       `secretsmanager:DescribeSecret`. Not `GetSecretValue`: `takeoff-devops` can write the
       secrets but not read them back.
@@ -897,22 +888,6 @@ exists.
     The allowed actions are added to `REGIONAL_ACTION_EXAMPLES` in
     `tests/integration/test_access.py`. The `Takeoff-access` template gains no new resource
     type, so `TakeoffAppPlatform` doesn't change.
-- `scripts/ops/set_idp_secrets.py` and a `just set-idp-secrets <env>` recipe: stores the
-  Google and Facebook client ID and secret for an environment as JSON
-  (`{"client_id": …, "client_secret": …}`) in `takeoff/<env>/google` and
-  `takeoff/<env>/facebook`, creating each secret or putting a new value. It asks for the values
-  at the prompt (secret values hidden, with `getpass`), never takes them as arguments (they would
-  land in the shell history) and never prints them. Prod needs the same typed `prod`
-  confirmation as `upload_site.py`. After writing, it records each secret's new version ID
-  (from `create_secret` or `put_secret_value`) in `infra/idp_secret_versions.json`
-  (`{"<env>": {"google": "<version id>", "facebook": "<version id>"}}`). Version IDs aren't
-  sensitive, so the file is committed. Run once per environment before its first deploy, and
-  again whenever a secret is rotated, then commit the file and run `just deploy <env>`: the
-  new version ID changes the template, so CloudFormation updates the identity provider. For
-  dev, the values come from the dev OAuth client in the `Take-off non-prod` Google
-  project and the dev Facebook test app (AD-29). The secrets are created by this script, not
-  by a stack, so they aren't in `resource_coverage.py`; the identity providers' integration
-  tests show they hold working values.
 - `scripts/dev/upload_site.py`: adds the sign-in settings to `config.json`, read from the Auth
   stack's outputs: `region` (`eu-west-2`), `userPoolId`, `spaClientId` and `loginDomain` (the
   full host name). It never writes the test client's ID, and fails with a clear message if the
@@ -945,12 +920,9 @@ exists.
   `tests/integration/test_auth.py` (paths as they appear in the synthesised template):
   - the User Pool to `test_user_pool_settings`;
   - the domain and the managed login branding to `test_managed_login_page_returns_200`;
-  - the Google provider to `test_google_sign_in_redirects_to_google`, and the Facebook
-    provider to `test_facebook_sign_in_redirects_to_facebook`;
   - the SPA client to `test_spa_client_settings`;
   - in dev and test, the test client to `test_fixture_user_gets_valid_tokens`.
-- `tests/infra/test_auth.py`, `tests/unit/test_set_idp_secrets.py`,
-  `tests/integration/test_auth.py`: the tests below, plus additions to
+- `tests/infra/test_auth.py`, `tests/integration/test_auth.py`: the tests below, plus additions to
   `tests/infra/test_access.py`, `tests/unit/test_upload_site.py` and
   `tests/integration/test_access.py`.
 
@@ -959,21 +931,16 @@ exists.
 In this order:
 
 1. `just setup` (installs `PyJWT`), then `just check`.
-2. Check the domain prefix is free and confirm the callback paths, then do the Google and Facebook
-   set-up for dev, all described in "Before this stage".
-3. `takeoff-admin`: `just deploy-access`, which deploys new versions of `Takeoff-cf-exec` and
+2. `takeoff-admin`: `just deploy-access`, which deploys new versions of `Takeoff-cf-exec` and
    `Takeoff-devops-scripts`. The policy names are unchanged, so the administrator has nothing
    to attach.
-4. `takeoff-devops`: `just set-idp-secrets dev` creates `takeoff/dev/google` and
-   `takeoff/dev/facebook` in Secrets Manager (`eu-west-2`) and records their version IDs in
-   `infra/idp_secret_versions.json`; commit that file.
-5. `takeoff-devops`: `just deploy dev` creates the `Takeoff-dev-Auth` stack: the User Pool
-   (Essentials feature plan), its domain and managed login branding, the Google and Facebook
-   identity providers and the two app clients. No SES until Stage 15 (AD-27).
-6. `just upload-site dev site_placeholder`, so `config.json` gets the sign-in settings and the
+3. `takeoff-devops`: `just deploy dev` creates the `Takeoff-dev-Auth` stack: the User Pool
+   (Essentials feature plan), its domain and managed login branding and the two app clients.
+   No SES until Stage 15 (AD-27).
+4. `just upload-site dev site_placeholder`, so `config.json` gets the sign-in settings and the
    placeholder gets its sign-in.
-7. `just integration dev`.
-8. The manual / sanity checks below.
+5. `just integration dev`.
+6. The manual / sanity checks below.
 
 **Automated tests**
 
@@ -985,19 +952,14 @@ In this order:
     character-type rules, a reuse history of 5 and a 7-day temporary password; MFA is off
     (AD-28).
   - Email is the only sign-in alias and sign-in ignores case; no standard attribute is
-    required, and `email` is optional and mutable; the Google provider requests
-    `openid email profile` and maps `email`, `email_verified` and `name`; the Facebook provider
-    requests `public_profile,email` and maps `email` and `name` (AD-30).
+    required, and `email` is optional and mutable (AD-30).
   - The domain prefix is `pf-takeoff-<env>` (`cognito_domain_prefix`, AD-31); the pool is tagged
     `takeoff:env=<env>`; it is retained with deletion protection in prod, and destroyed
     without it in dev and test.
-  - Every identity provider's `client_id` and `client_secret` is exactly the expected
-    `{{resolve:secretsmanager:takeoff/<env>/<provider>:SecretString:<field>::<version id>}}`
-    reference: this environment's secret, the right JSON field, and the version ID from
-    `infra/idp_secret_versions.json`. Changing a version ID in that file changes the
-    template.
+  - With `PROVIDERS` empty, the stack has no external identity provider and no Secrets Manager
+    reference.
   - The SPA client has no secret, allows only the code grant with the three scopes, and lists
-    Cognito, Google and Facebook; its only explicit auth flow is `ALLOW_REFRESH_TOKEN_AUTH`;
+    Cognito only; its only explicit auth flow is `ALLOW_REFRESH_TOKEN_AUTH`;
     its callback and sign-out URLs are the site origin's (plus localhost in dev only);
     `prevent_user_existence_errors` is on.
   - The test client exists only in dev and test, has no secret, allows only
@@ -1009,12 +971,8 @@ In this order:
   Cognito actions on user pools, denies the user-changing ones and `ListUsers` on pools
   tagged `takeoff:env=prod`, and allows no `secretsmanager:GetSecretValue`; every `Takeoff-access`
   policy stays within IAM's 6,144-character limit.
-- Unit (`tests/unit/test_set_idp_secrets.py`, with moto): the first run creates both secrets
-  with the expected JSON and records their version IDs; a second run puts a new value and
-  records the new version IDs, leaving other environments' entries unchanged; prod needs the
-  typed confirmation and no terminal cancels it; the secret values never appear in the output.
-- Unit (`tests/unit/test_deploy.py`): `deploy.py` refuses to deploy an environment that has
-  no entry in `infra/idp_secret_versions.json`.
+- Unit (`tests/unit/test_deploy.py`): with no external providers switched on, `deploy.py`
+  deploys an environment that has no entry in `infra/idp_secret_versions.json`.
 - Unit (`tests/unit/test_upload_site.py`): `config.json` gets `region`, `userPoolId`,
   `spaClientId` and `loginDomain` from the Auth stack's outputs, and no `TestClientId`; a
   missing Auth stack gives a clear error.
@@ -1029,11 +987,6 @@ In this order:
     the pool's JWKS (`https://cognito-idp.eu-west-2.amazonaws.com/<pool id>/.well-known/jwks.json`),
     have this pool as issuer and the test client as audience (`aud` in the ID token,
     `client_id` in the access token), and contain the user's `sub`.
-  - `test_google_sign_in_redirects_to_google`: `/oauth2/authorize` with the SPA client, its
-    callback URL, a PKCE challenge and `identity_provider=Google` redirects (without following
-    the redirect) to `accounts.google.com`.
-  - `test_facebook_sign_in_redirects_to_facebook`: the same with `identity_provider=Facebook`
-    redirects to `www.facebook.com`.
   - `test_managed_login_page_returns_200`: `/oauth2/authorize` with the SPA client and no
     `identity_provider`, following redirects, ends on the managed login page with 200.
   - `test_user_pool_settings`: `describe_user_pool` shows self sign-up allowed
@@ -1042,7 +995,8 @@ In this order:
     username, and `email` neither required nor immutable in the pool's schema (so a change
     made outside CDK is caught).
   - `test_spa_client_settings`: `describe_user_pool_client` for the SPA client shows no
-    secret, the code grant only, and the expected callback and sign-out URLs.
+    secret, the code grant only, the expected callback and sign-out URLs, and exactly Cognito
+    plus the providers in `PROVIDERS` as its identity providers.
 
 **Manual / sanity checks**
 
@@ -1053,23 +1007,244 @@ In this order:
 - At sign-up, an 11-character password is refused and a 12-character password with only
   lower-case letters is accepted; at reset, the current password can't be reused (AD-28).
 - The managed login pages are the newer (version 2) style (AD-26).
-- Sign in with Google and with Facebook, as people listed as test users or testers (AD-29).
-  In the Cognito console (administrator), each user has `email` and `name` filled in.
-- A Google account that isn't a test user of `Take-off non-prod`, and a Facebook account
-  with no role on the dev test app, can't sign in to dev (AD-29).
-- Sign in with Facebook after unticking the email permission (*Edit access* in the
-  Facebook dialog): sign-in succeeds, and the Cognito user has no `email` (AD-30).
 - Sign in with an email account as `Name@example…` after signing up as `name@example…`:
   it is the same account (AD-30).
-- Sign in with Google and with an email account that use the same address, and confirm that
-  two separate users exist (AU-6).
+- The managed login page offers email sign-in only, with no Google or Facebook button.
 - `config.json` on the site has the four sign-in keys and no test client ID.
+
+---
+
+## Stage 4a: Google sign-in
+
+**Status: not started.** The Google provider, `set_idp_secrets.py` and their tests were written with
+Stage 4, with the provider switched off. The only code change left is `PROVIDERS` and
+`IDP_PROVIDERS`, below.
+
+**Goal:** AU-2 and AU-6, with the Google settings in AD-29 and AD-30.
+
+**Google set-up for dev (outside AWS).** Done in the
+[Google Cloud console](https://console.cloud.google.com) with the organisation account that owns
+the project, not a personal one (AD-29). The console's labels may have changed since this was
+written. Use these values:
+
+| Setting | Value for dev |
+| --- | --- |
+| Authorized domain | `amazoncognito.com` |
+| Authorized JavaScript origin | `https://pf-takeoff-dev.auth.eu-west-2.amazoncognito.com` |
+| Authorized redirect URI | `https://pf-takeoff-dev.auth.eu-west-2.amazoncognito.com/oauth2/idpresponse` |
+
+The redirect URI is Cognito's, not the SPA's `/auth/callback`: Google returns the user to
+Cognito, which then returns them to the SPA.
+
+1. **Create the project** `Take-off non-prod`, and add a second admin under *IAM & Admin > IAM*
+   (role Owner). The `Take-off` prod project is created in Stage 14.
+2. **Register the app:** open *Google Auth Platform* in that project and choose *Get started*.
+   Enter the app name, the user support email and a contact email, and choose the audience
+   *External*.
+3. **Branding:** add `amazoncognito.com` under *Authorized domains*. No logo is needed.
+4. **Audience:** leave the publishing status as *Testing*, and add the people who will test
+   sign-in under *Test users*.
+5. **Data Access:** choose *Add or remove scopes* and select `openid`,
+   `…/auth/userinfo.email` and `…/auth/userinfo.profile`, and nothing else.
+6. **Clients:** choose *Create client*, type *Web application*, name `Take-off dev`, and enter
+   the JavaScript origin and redirect URI from the table.
+7. **Keep the client ID and secret.** Google shows the full secret only once, so leave that page
+   open until `just set-idp-secrets dev google` (below) has stored it. Don't save it in a file or
+   the repository. If it is lost, add a new secret to the client and disable the old one.
+
+Changes to origins and redirect URIs can take from 5 minutes to a few hours to take effect.
+Until then Google shows `redirect_uri_mismatch`.
+
+**Python files**
+
+- `infra/takeoff_infra/idp_secrets.py` and `scripts/dev/deploy.py`: `PROVIDERS` and
+  `IDP_PROVIDERS` become `("google",)`, so every environment's stack gets Google.
+- `infra/takeoff_infra/stacks/auth.py`: the **Google provider** requests `openid email profile`
+  and maps `email`, `email_verified` and `name` (AD-30). The SPA client lists it, and is created
+  after it. The client ID and secret are read from Secrets Manager at deploy time
+  (`SecretValue.secrets_manager("takeoff/<env>/google", json_field=…, version_id=…)`), so the
+  template holds only `{{resolve:secretsmanager:…}}` references, never a secret. Each reference
+  names a **specific secret version**, from `infra/idp_secret_versions.json`: CloudFormation
+  reads a reference only when the resource it is in changes, so a reference to "the current
+  version" would leave Cognito with the old secret after a rotation. A new version ID changes
+  the template, so the next deploy updates the provider. An environment with no entry yet (test
+  and prod before Stage 14) still synthesises, with a placeholder version, but `deploy.py`
+  refuses to deploy it. Cognito returns the client secret to anyone allowed
+  `DescribeIdentityProvider`; `takeoff-devops` isn't given that action.
+- `scripts/ops/set_idp_secrets.py` and a `just set-idp-secrets <env> <provider>` recipe: stores
+  one provider's client ID and secret for an environment as JSON
+  (`{"client_id": …, "client_secret": …}`) in `takeoff/<env>/<provider>`, creating the secret or
+  putting a new value. `<provider>` is `google` or `facebook`. It asks for the values at the
+  prompt (secret values hidden, with `getpass`), never takes them as arguments (they would land in the shell
+  history) and never prints them. Prod needs the same typed `prod` confirmation as
+  `upload_site.py`. After writing, it records the secret's new version ID (from
+  `create_secret` or `put_secret_value`) in `infra/idp_secret_versions.json`
+  (`{"<env>": {"google": "<version id>", "facebook": "<version id>"}}`), leaving the other
+  entries alone. Version IDs aren't sensitive, so the file is committed. Run it once per provider
+  before an environment's first deploy with that provider, and again whenever the secret is
+  rotated, then commit the file and run `just deploy <env>`. The secrets are created by this
+  script, not by a stack, so they aren't in `resource_coverage.py`; the sign-in checks below
+  show they hold working values.
+- `tests/resource_coverage.py`: the Google provider maps to
+  `test_google_sign_in_redirects_to_google`.
+
+**AWS resources**
+
+In this order:
+
+1. The Google set-up for dev, above.
+2. `just check`.
+3. `takeoff-devops`: `just set-idp-secrets dev google` creates `takeoff/dev/google` in Secrets
+   Manager (`eu-west-2`) and records its version ID in `infra/idp_secret_versions.json`; commit
+   that file.
+4. `takeoff-devops`: `just deploy dev` adds the Google identity provider to the User Pool and to
+   the SPA client.
+5. `just integration dev`.
+6. The manual / sanity checks below.
+
+**Automated tests**
+
+- Infra (`tests/infra/test_auth.py`):
+  - The Google provider requests `openid email profile` and maps `email`, `email_verified` and
+    `name` (AD-30); the SPA client lists Cognito and Google only, and is created after the
+    provider.
+  - The provider's `client_id` and `client_secret` are exactly the expected
+    `{{resolve:secretsmanager:takeoff/<env>/google:SecretString:<field>::<version id>}}`
+    reference: this environment's secret, the right JSON field, and the version ID from
+    `infra/idp_secret_versions.json`. Changing a version ID in that file changes the template.
+    An environment without an entry still synthesises.
+- Unit (`tests/unit/test_set_idp_secrets.py`, with moto): the first run creates the named
+  provider's secret with the expected JSON and records its version ID; a second run puts a new
+  value and records the new version ID; other providers' secrets and entries, and other
+  environments' entries, are unchanged; an unknown provider is rejected; prod needs the typed
+  confirmation and no terminal cancels it; the secret values never appear in the output.
+- Unit (`tests/unit/test_deploy.py`): `deploy.py` refuses to deploy an environment that has no
+  Google entry in `infra/idp_secret_versions.json`, and names the command to run. It doesn't
+  need a Facebook entry.
+- Integration (`tests/integration/test_auth.py`), `test_google_sign_in_redirects_to_google`:
+  `/oauth2/authorize` with the SPA client, its callback URL, a PKCE challenge and
+  `identity_provider=Google` redirects (without following the redirect) to
+  `accounts.google.com`.
+
+**Manual / sanity checks**
+
+- The managed login page shows a Google button, and email sign-in still works.
+- Sign in with Google as a listed test user. The Cognito user has `email` and `name` filled in
+  (administrator, in the Cognito console). Sign out; *Sign in* shows the login page again (AU-5).
+- Sign in with Google and with an email account that use the same address, and confirm that two
+  separate users exist (AU-6).
+- **Check AD-29's assumption about *Testing* mode:** try to sign in to dev with a Google account
+  that isn't a test user. AD-29 expects a refusal, but Google's documentation says the test-user
+  list isn't needed when an app requests only `openid`, `email` and `profile`, which is all
+  Take-off requests, so the sign-in will probably succeed. If it does, the list doesn't keep the
+  public out of dev and test. From Stage 5a, people who aren't approved in that environment
+  can sign in but can't use the API, which limits what that exposes. Before Stage 14, either
+  accept that and correct AD-29, or restrict sign-in itself (for example with a pre sign-up
+  Lambda trigger), and record the decision.
+
+---
+
+## Stage 4b: Facebook sign-in
+
+**Status: not started.** The Facebook provider and its tests were written with Stage 4, with the
+provider switched off. The code changes left are `PROVIDERS` and `IDP_PROVIDERS`, and the Graph API
+version with its test, below.
+
+**Goal:** AU-3 and AU-6, with the Facebook settings in AD-29 and AD-30.
+
+**Facebook set-up for dev (outside AWS).** Done in
+[Meta for Developers](https://developers.facebook.com/apps) with the organisation account that
+owns the apps, not a personal one (AD-29). Meta changes this dashboard often, so labels may
+differ. Use these values:
+
+| Setting | Value for dev |
+| --- | --- |
+| App Domains (host only) | `pf-takeoff-dev.auth.eu-west-2.amazoncognito.com` |
+| Website platform, Site URL | `https://pf-takeoff-dev.auth.eu-west-2.amazoncognito.com/` |
+| Valid OAuth Redirect URI | `https://pf-takeoff-dev.auth.eu-west-2.amazoncognito.com/oauth2/idpresponse` |
+
+1. **Create the prod app** `Take-off`: choose *Create App*, enter the name and a contact email,
+   and pick the use case *Authenticate and request data from users with Facebook Login*. Choose
+   the organisation's business portfolio if it has one. Leave the app in Development mode; Live
+   mode, business verification and app review are Stage 14 tasks. Add a second admin under the
+   app's roles (in Business Manager if the app is connected to a portfolio).
+2. **Create the dev test app:** in the prod app's dashboard, open the app selection menu at the
+   top left, choose *Create Test App* and name it `Take-off dev`. It copies the prod app's
+   settings and administrators as they are at that moment only, so do the remaining steps **on
+   the dev test app itself**.
+3. **App settings > Basic:** set *App Domains*, add the *Website* platform with the Site URL
+   from the table, and save.
+4. **Permissions:** in the Facebook Login use case (*Use cases > Customize*), confirm
+   `public_profile` and add `email`, and nothing else.
+5. **Redirect URL:** in the Facebook Login *Settings*, under *Client OAuth Settings*, enter the
+   redirect URI under *Valid OAuth Redirect URIs* and save.
+6. **Testers:** add the people who will test sign-in to the test app's roles as *Tester*, and
+   have them accept the invitation if they get one. Test apps always stay in Development mode,
+   so only people with a role on the app can sign in.
+7. **App ID and app secret:** they are under *App settings > Basic* on the **dev test app** (not
+   the prod app), and are entered at `just set-idp-secrets dev facebook` (below). Don't save the
+   secret in a file or the repository.
+
+**Python files**
+
+- `infra/takeoff_infra/idp_secrets.py` and `scripts/dev/deploy.py`: `PROVIDERS` and
+  `IDP_PROVIDERS` become `("google", "facebook")`.
+- `infra/takeoff_infra/stacks/auth.py`: the **Facebook provider** requests
+  `public_profile,email` and maps `email` and `name` (AD-30; Facebook sends no
+  `email_verified`). Its app ID and secret are versioned references to `takeoff/<env>/facebook`,
+  as for Google in Stage 4a. The SPA client lists it, and is created after it. A Facebook user
+  without an email address can still sign in, and the SPA must cope with tokens that have no
+  `email` claim (tell the front-end team). No Graph API version is set yet: choose a currently
+  supported one, set it with `api_version`, and review it when Meta announces its end date.
+- `tests/resource_coverage.py`: the Facebook provider maps to
+  `test_facebook_sign_in_redirects_to_facebook`.
+
+**AWS resources**
+
+In this order:
+
+1. The Facebook set-up for dev, above.
+2. `just check`.
+3. `takeoff-devops`: `just set-idp-secrets dev facebook` creates `takeoff/dev/facebook` in
+   Secrets Manager (`eu-west-2`) and records its version ID in
+   `infra/idp_secret_versions.json`; commit that file.
+4. `takeoff-devops`: `just deploy dev` adds the Facebook identity provider to the User Pool and
+   to the SPA client.
+5. `just integration dev`.
+6. The manual / sanity checks below.
+
+**Automated tests**
+
+- Infra (`tests/infra/test_auth.py`): the Facebook provider requests `public_profile,email`,
+  maps `email` and `name` (AD-30) and sets the chosen Graph API version; its `client_id` and
+  `client_secret` are the expected references to `takeoff/<env>/facebook`, with the same checks
+  as Google's; the SPA client lists Cognito, Google and Facebook, and is created after both
+  providers.
+- Unit (`tests/unit/test_deploy.py`): `deploy.py` refuses to deploy an environment unless both
+  Google and Facebook have an entry in `infra/idp_secret_versions.json`.
+- Integration (`tests/integration/test_auth.py`),
+  `test_facebook_sign_in_redirects_to_facebook`: as the Google test in Stage 4a, with
+  `identity_provider=Facebook`, redirects to `www.facebook.com`.
+
+**Manual / sanity checks**
+
+- The managed login page shows Google and Facebook buttons, and email and Google sign-in still
+  work.
+- Sign in with Facebook as a tester. The Cognito user has `email` and `name` filled in
+  (administrator, in the Cognito console). Sign out; *Sign in* shows the login page again (AU-5).
+- A Facebook account with no role on the dev test app can't sign in to dev (AD-29).
+- Sign in with Facebook after unticking the email permission (*Edit access* in the Facebook
+  dialog): sign-in succeeds, and the Cognito user has no `email` (AD-30). Stage 5a keeps that
+  sign-in working but refuses the user at the API. If the tester has
+  already allowed it, first remove the app in Facebook's *Apps and Websites* settings.
+- Sign in with Facebook and with an email account that use the same address, and confirm that
+  two separate users exist (AU-6).
 
 ---
 
 ## Stage 5: API authentication
 
-**Goal:** every API route requires a valid token from this environment's User Pool, and the
+**Goal:** every API route requires a valid access token from this environment's User Pool, and the
 caller's identity comes only from that token (AP-3).
 
 **Python files**
@@ -1077,10 +1252,13 @@ caller's identity comes only from that token (AP-3).
 - `infra/takeoff_infra/stacks/api.py`: adds a JWT authorizer on the User Pool (SPA client
   audience, plus the test client in dev and test) on the `$default` route (Stage 1). The
   `OPTIONS /{proxy+}` preflight route (Stage 2) gets no authorizer, because browsers send
-  preflights without a token.
+  preflights without a token. Callers send their **access token** as the bearer token; API Gateway
+  checks its `client_id` against the audience (AD-33). The route requires no scopes, because the test
+  client's tokens don't have the SPA's scopes.
 - `lambdas/api/auth.py`: `caller_sub(event)` reads `sub` **only** from the authorizer's JWT
-  claims.
-- `tests/integration/test_api.py`: the Stage 1 tests now send a `test_user` token.
+  claims, and refuses with 401 any token whose `token_use` isn't `access` (the authorizer also
+  accepts ID tokens from the same client).
+- `tests/integration/test_api.py`: the Stage 1 tests now send a `test_user` access token.
 
 **AWS resources**
 
@@ -1091,16 +1269,252 @@ caller's identity comes only from that token (AP-3).
 - Infra: the only routes are still `$default` and `OPTIONS /{proxy+}`; `$default` has the
   JWT authorizer, with the right issuer and audiences per environment (no test client
   audience in prod), and `OPTIONS /{proxy+}` has none.
-- Unit: `caller_sub` uses the JWT claims and ignores any `sub` in headers, query or body.
+- Unit: `caller_sub` uses the JWT claims and ignores any `sub` in headers, query or body; it
+  refuses an ID token's claims and claims with no `token_use`.
 - Integration (`tests/integration/test_api_auth.py`):
-  - No token returns 401; a malformed token returns 401; an expired token returns 401.
+  - No token returns 401; a malformed token returns 401; an expired token returns 401; an ID token
+    returns 401.
   - A token from another environment's User Pool returns 401.
-  - A valid token returns 200 and `{"projects": []}`.
+  - A valid access token returns 200 and `{"projects": []}`.
   - A CORS preflight from the site origin still succeeds without a token.
 
 **Manual / sanity checks**
 
 - `curl $ApiUrl/v1/projects` returns 401.
+
+---
+
+## Stage 5a: Authorisation
+
+**Goal:** AZ-1 to AZ-5 (AD-32 to AD-35). Only approved people can use Take-off. Signing in is not
+enough: the API refuses an authenticated user who isn't authorised. Authentication doesn't change,
+so anyone can still sign up and sign in.
+
+- Access is **managed by email address**, but the API **checks only the `sub`** in the access token.
+- People can be approved **before** they first sign in.
+- Approving and removing people needs **no deploy**, and removal is **immediate**.
+
+This comes before Stage 6, so that no route that reads or writes user data exists without it.
+
+**The table.** One per environment, `takeoff-<env>-users`, with string keys `pk` and `sk`:
+
+| Record | `pk` | `sk` | Other attributes | Written by |
+| --- | --- | --- | --- | --- |
+| **Approved** address | `APPROVED` | address | `added` (UTC time) | Scripts |
+| **Address to `sub`** | `EMAIL#<address>` | `sub` | | Sign-in Lambda |
+| **`sub` to address** | `SUB#<sub>` | `MAP` | `email` | Sign-in Lambda |
+| **Authorised** `sub` | `AUTH#<sub>` | `AUTH` | | Sign-in Lambda, scripts |
+
+Addresses are stored normalised: lower case, with no surrounding spaces. They are compared whole:
+there are no wildcards or domain entries, and `name+tag@…` is a different address from `name@…`.
+Every read is strongly consistent.
+
+**Which addresses count.** A user's address is used only if it can be trusted:
+
+| Signed in with | Address used |
+| --- | --- |
+| Email account, Google | If `email_verified` is true |
+| Facebook, with an email address | Yes (Facebook sends no `email_verified`) |
+| Facebook, without an email address | **None, so never authorised.** Sign-in still works (AD-30) |
+
+- **Facebook risk, accepted (AD-34):** Meta doesn't state that the address is verified, so someone whose
+  Facebook profile shows an approved address they don't own could use Take-off. They would get
+  their own empty account, never another user's data (AU-6). Review this if approval ever means
+  paid access.
+- Accounts aren't linked (AU-6), so one approved address can have several `sub`s (for example
+  Google and Facebook). All are authorised, each with its own data, and removing the address removes
+  them all.
+
+**How it works.** The order of the steps matters: it is what makes them safe when they overlap.
+
+- **Sign-in** (and every token refresh): Cognito runs the sign-in Lambda (its *pre token
+  generation* trigger). It doesn't change the tokens.
+  1. If the user's address has changed, or they no longer have one that counts, one transaction
+     deletes their old map records and their authorised record.
+  2. It writes both map records, in one transaction, if they aren't already there.
+  3. It then reads the approved record. If there is one, a transaction writes the authorised record
+     **on condition that** the approved record and the map records still exist. If there isn't, a
+     transaction deletes any authorised record on condition that the address is still not approved.
+
+  Nothing is written when nothing has changed.
+- **`allow-user`:** writes the approved record, **then** queries the `sub`s mapped to the address,
+  and authorises each with the same conditional transaction. If there are none yet, the user is
+  authorised at first sign-in.
+- **`revoke-user`:** deletes the approved record, **then** queries the `sub`s mapped to the
+  address, and deletes each authorised record on condition that the `sub` is still mapped to that
+  address. It does every step even if the address isn't approved, so it can be run again after a
+  failure. The map records are kept. The removal is complete when the script finishes.
+- **API request:** reads `AUTH#<sub>`. No record means 403.
+
+**Immediate removal.** The API keeps nothing between requests, so the first request after
+`revoke-user` finishes is refused, even with a valid token. What removal doesn't stop: a request
+already in progress, data already in the browser, and a presigned URL already issued, until it
+expires (image URLs last 5 minutes, Stage 12; keep the PDF upload's lifetime short too, Stage 8).
+Removing someone doesn't delete their Cognito user or their data. If they are approved again, they
+see the same data as before.
+
+**If the sign-in Lambda fails.** Cognito fails the sign-in if the trigger returns an error or takes
+more than 5 seconds. So the Lambda catches every error, logs it with the `sub` only, and returns the
+event unchanged: the user is signed in, and their records are put right the next time they sign in
+or refresh. Its DynamoDB client has short timeouts and few retries, to stay well under 5 seconds. A
+failure never authorises anyone, but it can delay a change of address taking effect.
+
+**A changed address** takes effect when Cognito next issues tokens, so within about an hour for
+someone using the app (access tokens last 1 hour).
+
+**What a refused user sees.** Every route returns **403** with the code `not_authorised`, in the
+shared error shape, which the SPA can tell apart from 401 (sign in again). The SPA shows a message
+that the account has no access, and a sign-out button (tell the front-end team). It must not send
+the user back to sign-in, which would loop. If the table can't be read, nobody is let in, and routes
+return **503** with the code `service_unavailable`, so that a fault isn't shown as "no access".
+
+**Python files**
+
+- `infra/takeoff_infra/stacks/users.py`: the `Takeoff-<env>-Users` stack: the table, on-demand,
+  encrypted, with point-in-time recovery, the environment's removal policy, and deletion protection
+  in prod. `users_table_name(config)` returns its name, which Auth and Api use, so there is no
+  CloudFormation export (as for the data bucket, Stage 3). Output `UsersTableName`.
+- `infra/takeoff_infra/environment.py`: `build_stacks` adds the Users stack, and makes Auth and Api
+  depend on it.
+- `infra/takeoff_infra/stacks/auth.py`: the sign-in Lambda (Python 3.13, arm64, 512 MB, code from
+  `bundling.py`, an explicit log group as in Stage 1), set as the pool's pre token generation
+  trigger. Its role gets `dynamodb:GetItem`, `PutItem`, `DeleteItem` and `ConditionCheckItem` on
+  this environment's table only. Adding the trigger updates the pool in place. The stack now has
+  one IAM role, so the Stage 4 test that it has none changes.
+- `infra/takeoff_infra/stacks/api.py`: the API Lambda gets `USERS_TABLE`, and `dynamodb:GetItem` on
+  this environment's table, limited to keys starting `AUTH#` (`dynamodb:LeadingKeys`). It can't
+  read any email address or change who is authorised.
+- `lambdas/common/users.py`: `normalise(email)`, the table's keys, and the transactions above, shared
+  by the sign-in Lambda and the script; `forget_user(sub)` deletes all of one user's records except
+  the approval (for the tests now, and account deletion later, DN-18).
+- `lambdas/sign_in/handler.py`: the sign-in Lambda. It uses only the trigger event. AWS doesn't
+  document that `sub` and `email_verified` are always in the event, so a missing one counts as
+  untrusted, and the integration tests and browser checks confirm they are there.
+  - A Facebook user is one whose `userName` starts with `facebook_`, ignoring case (the pool
+    ignores case, AD-30). Users can't choose this: an email account's username is an ID made by
+    Cognito.
+  - `email_verified` is read as true only for `true` or the string `"true"`.
+- `lambdas/api/authorization.py`: checks the caller's `sub` (from `caller_sub`) with a strongly
+  consistent read.
+- `lambdas/api/handler.py`: checks authorisation before any routing, for every request except
+  `OPTIONS` (preflights carry no token and get an empty response). A new route is therefore
+  covered without its author doing anything, and unknown paths get 403, not 404, for an
+  unauthorised caller. Each refusal is logged with the caller's `sub`.
+- `lambdas/api/errors.py`: 503 gets the code `service_unavailable`.
+- `scripts/ops/authorised_users.py` and the recipes `just allow-user <env> <email> [profile]`,
+  `just revoke-user <env> <email> [profile]` and `just list-users <env> [profile]` (the profile
+  defaults to `takeoff`):
+  - `list-users` shows each approved address and its `sub`s, and whether each is authorised.
+    `allow-user` and `revoke-user` say how many `sub`s they changed;
+  - it stops if the profile's account isn't the Take-off account (as `deploy.py` does), and rejects
+    anything that doesn't look like one email address;
+  - **prod** needs the typed `prod` confirmation for changes, and refuses the `takeoff` profile:
+    the administrator runs it with their own profile. `list-users` needs no confirmation.
+- `infra/takeoff_infra/access.py`, all limited to `eu-west-2`:
+  - `Takeoff-cf-exec`: the DynamoDB actions CloudFormation needs to create, read, update, tag and
+    delete tables and their point-in-time recovery, on `table/takeoff-*`. No item actions;
+  - `Takeoff-boundary`: the item actions above on `table/takeoff-*`;
+  - `Takeoff-devops-scripts`: `dynamodb:GetItem`, `PutItem`, `DeleteItem`, `ConditionCheckItem`,
+    `Query`, `DescribeTable` and `DescribeContinuousBackups` on `table/takeoff-dev-users` and
+    `table/takeoff-test-users` only, so `takeoff-devops` can't read or change prod's. This stops
+    direct access, not a deploy: whoever deploys prod controls its code, which is why prod deploys
+    need confirmation. The actions are added to `REGIONAL_ACTION_EXAMPLES` in
+    `tests/integration/test_access.py`.
+
+  The `Takeoff-access` template gains no new resource type, so `TakeoffAppPlatform` doesn't change.
+  The administrator's own permissions, managed outside this project (AD-17), must include the item
+  actions and `Query` on prod's table. `takeoff-admin` gets no access.
+- `site_placeholder/index.html`: after sign-in, calls `GET /v1/projects` with the access token and
+  shows whether the account is authorised, so the browser checks can be done.
+- `pyproject.toml`: `moto` gets the `dynamodb` extra; `uv.lock` updated.
+- `tests/cognito_users.py` and `tests/conftest.py`: `test_user` and `second_test_user` are approved
+  before they sign in, with the script's own functions, so the tests in later stages don't change.
+  Two fixtures are added: `unlisted_test_user`, and `unverified_test_user` (approved address, with
+  `email_verified=false`). Each fixture removes its approval and calls `forget_user` afterwards. The
+  sweep at the start of a session does the same for the stale users it deletes, and removes
+  approvals matching `test-<uuid>@example.com` that are more than a day old.
+- `tests/resource_coverage.py`: the table maps to `test_users_table_settings`; the sign-in Lambda,
+  its role, policy, log group and invoke permission to
+  `test_approved_user_is_authorised_at_sign_in`; and the API Lambda's policy to
+  `test_approved_user_is_authorised_at_sign_in` (until Stage 6 remaps it).
+- `tests/infra/test_users.py`, `tests/unit/test_users.py`, `tests/unit/test_sign_in.py`,
+  `tests/unit/test_authorization.py`, `tests/unit/test_authorised_users.py` and
+  `tests/integration/test_api_authorization.py`: the tests below.
+
+**AWS resources:** the `Takeoff-<env>-Users` stack (one DynamoDB table); the sign-in Lambda with its
+role and log group, and the pool's trigger.
+
+In this order:
+
+1. `just setup`, then `just check`.
+2. `takeoff-admin`: `just deploy-access`, which deploys new versions of `Takeoff-cf-exec`,
+   `Takeoff-boundary` and `Takeoff-devops-scripts`. The policy names are unchanged, so the
+   administrator has nothing to attach.
+3. `takeoff-devops`: `just deploy dev`. Nobody is authorised until the next step.
+4. `takeoff-devops`: `just allow-user dev <email>` for each dev tester, leaving one off for the
+   manual checks. Testers who signed up before this stage must sign in again (or refresh) once.
+5. `just upload-site dev site_placeholder`.
+6. `just integration dev`.
+7. The manual / sanity checks below.
+
+**Automated tests**
+
+- Infra (`tests/infra/test_users.py`): the table's name, keys, on-demand billing, encryption and
+  point-in-time recovery; it is retained with deletion protection in prod and destroyed in dev and
+  test.
+- Infra (`tests/infra/test_auth.py`): the pool's only trigger is the sign-in Lambda; only this pool
+  may invoke it; the stack's only role is the Lambda's, with exactly the four item actions on this
+  environment's table. Adding the trigger doesn't replace the pool.
+- Infra (`tests/infra/test_api.py`): the API role's only DynamoDB permission is `GetItem` on this
+  environment's table, for `AUTH#` keys; its S3 permissions are unchanged.
+- Infra (`tests/infra/test_access.py`): `Takeoff-cf-exec` has no DynamoDB item actions;
+  `Takeoff-devops-scripts` names only the dev and test tables; every new statement is limited to
+  `eu-west-2`; every policy stays within IAM's 6,144-character limit.
+- Unit (`tests/unit/test_users.py`, with moto): approve before and after first sign-in; remove; approve
+  again; several `sub`s on one address; repeats change nothing; case and surrounding spaces are
+  ignored; `+tag` and same-domain addresses aren't matched. **Overlaps**, by running one operation
+  between the steps of the other: sign-in with `revoke-user` never leaves the `sub` authorised, and
+  sign-in with `allow-user` always ends with it authorised.
+- Unit (`tests/unit/test_sign_in.py`, with moto):
+  - Verified email and Google users are mapped, and authorised if approved. Unverified ones, and
+    those with a missing or `"false"` `email_verified`, aren't.
+  - A Facebook user with an address is mapped, and authorised if approved. One with no `email`, or
+    an empty one, gets no records.
+  - A changed address moves the map, and is authorised only if the new address is approved. A
+    removed address loses its authorisation.
+  - The event is returned unchanged, including when DynamoDB fails or the event is malformed. Logs
+    have no email address. Nothing is written when nothing has changed.
+- Unit (`tests/unit/test_authorization.py`, with moto): only a `sub` with an authorised record is let
+  in; map records alone aren't enough; a change applies to the very next call in the same Lambda
+  instance; a read failure gives 503; a `sub` in headers, query or body is ignored.
+- Unit (`tests/unit/test_authorised_users.py`, with moto): the three commands; `revoke-user` can be run
+  again after failing part way; invalid addresses are refused; prod needs the typed confirmation,
+  refuses the `takeoff` profile, and no terminal cancels it.
+- Unit (`tests/unit/test_api_handler.py`): an unauthorised caller gets 403 and `not_authorised`
+  on every registered route and on an unknown path, and no route code runs; `OPTIONS` still
+  returns 204.
+- Integration (`tests/integration/test_access.py`): the new DynamoDB actions are allowed for
+  `takeoff-devops` on dev's table in `eu-west-2`, and denied in `us-east-1` and on prod's table.
+- Integration (`tests/integration/test_api_authorization.py`):
+  - `test_users_table_settings`: the table's encryption, point-in-time recovery and billing mode.
+  - `test_approved_user_is_authorised_at_sign_in`: `test_user`, approved before signing in, gets 200
+    and `{"projects": []}`.
+  - `unlisted_test_user` signs in successfully, and gets 403 and `not_authorised`.
+  - **No deploy, immediate:** with the same access token throughout, `unlisted_test_user` gets 200
+    straight after `allow-user`, and 403 straight after `revoke-user`.
+  - `unverified_test_user` gets 403.
+
+**Manual / sanity checks**
+
+- In a browser, an approved email account, Google user and Facebook user are each shown as
+  authorised.
+- Someone who isn't approved can sign in, is shown as not authorised, and can sign out.
+- Approve an address that has never signed up, then sign up with it: it is authorised at first
+  sign-in.
+- A Facebook user who unticked the email permission can sign in, and is shown as not authorised.
+- Remove a tester while they are signed in: their next request is refused, with no deploy. Approve
+  them again, and they see the same data as before.
+- `just list-users dev` shows the expected people.
 
 ---
 
@@ -1117,9 +1531,9 @@ caller's identity comes only from that token (AP-3).
   `GET /v1/projects/{id}` lists the folder and reads `status.json` files (empty at this stage).
 - `lambdas/api/validation.py`: project name rules (length, characters).
 - `tests/resource_coverage.py`: `ApiFunction/ServiceRole/DefaultPolicy/Resource` (the API
-  Lambda's S3 policy, added in Stage 3 and mapped to `test_list_projects_returns_empty_list`
-  until now) is remapped to the full-lifecycle test in `tests/integration/test_projects.py`,
-  which reads, writes, lists and deletes under `users/{sub}/`.
+  Lambda's policy, with its S3 permissions from Stage 3, mapped to
+  `test_approved_user_is_authorised_at_sign_in` since Stage 5a) is remapped to the full-lifecycle
+  test in `tests/integration/test_projects.py`, which reads, writes, lists and deletes under `users/{sub}/`.
 - `infra/takeoff_infra/access.py`: `Takeoff-devops-scripts` gets read access to the data
   buckets (`DATA_BUCKETS`, Stage 3), so the integration tests can check what the API wrote:
   `s3:ListBucket` on `arn:aws:s3:::takeoff-*-data-*` and `s3:GetObject` on
@@ -1204,6 +1618,11 @@ In this order:
 ## Stage 8: PDF upload
 
 **Goal:** DA-4 (PDFs), DA-6 size limit, AD-8.
+
+**Decide before this stage (DN-25):** how long upload and download links (presigned URLs) last. A
+user who is removed can keep using links they already have until those expire, and AZ-4 says that
+is within minutes. The upload lifetime isn't set yet. The download lifetime is assumed to be about
+5 minutes (AD-9, Stage 12) and should be confirmed at the same time.
 
 **Python files**
 
@@ -1389,6 +1808,10 @@ affecting each other (AD-14).
 - `infra/takeoff_infra/stacks/api.py`: review the API throttling limits (AD-24) against the
   expected prod load before prod opens to users, and set them per environment if prod
   needs more.
+- **The sign-in Lambda (Stage 5a).** It catches its own errors so that sign-in continues, so its
+  Lambda errors alarm misses them: add a metric filter and alarm on its logged errors. An alarm on
+  its duration warns before Cognito's 5-second limit. Any reserved concurrency must leave it enough
+  (DN-14), because a throttled trigger fails sign-in.
 - **Sign-up abuse (review before prod opens, from Stage 4).** Self sign-up is open, and
   Cognito's default sender allows about 50 emails a day for the whole account (AD-27), so a
   person or bot repeatedly signing up on any environment's login page could use up the
@@ -1439,9 +1862,15 @@ affecting each other (AD-14).
   sign-up, so uploading it to prod lets anyone who finds the URL create a prod account before
   launch. Before uploading to prod, decide: upload a placeholder without sign-in to prod (for
   example a `site_placeholder_prod/` page, or a switch in `upload_site.py`), or accept prod
-  sign-ups until Stage 15 and delete any unexpected accounts before launch.
+  sign-ups until Stage 15 and delete any unexpected accounts before launch. Either way,
+  Stage 5a means such accounts can't use the API unless their address is approved in prod.
+- **Authorised users (Stage 5a).** After each environment's first deploy, approve its users: test's
+  with `just allow-user test <email>`; prod's by the administrator, with
+  `just allow-user prod <email> <administrator profile>`, including the people who do the manual
+  checks below. The smoke tests also check that `takeoff-devops` is refused `GetItem` on prod's
+  users table.
 - `tests/integration/test_environment_isolation.py`: compares the stack outputs of all
-  environments and checks that no bucket, User Pool, API or Lambda is shared, and that each
+  environments and checks that no bucket, table, User Pool, API or Lambda is shared, and that each
   Lambda role cannot reach another environment's bucket (IAM policy simulator).
 - `scripts/dev/smoke_test.py`: runs the right suite for an environment (integration for dev and
   test, smoke for prod).
@@ -1452,7 +1881,11 @@ affecting each other (AD-14).
 
 - Every stack from Stages 1–13 deployed as `Takeoff-test-*` and `Takeoff-prod-*`, using
   `scripts/dev/deploy.py` (prod asks for confirmation).
-- Identity-provider secrets and Google/Facebook redirect URLs for test and prod.
+- Google and Facebook set-up for test and prod, following Stages 4a and 4b with each
+  environment's own domain prefix (`pf-takeoff-test`, `pf-takeoff-prod`) and the AD-29 split:
+  test gets an OAuth client in `Take-off non-prod` and its own Facebook test app; prod gets the
+  `Take-off` Google project (*In production*) and the `Take-off` Facebook app (Live). Store the
+  values with `just set-idp-secrets <env> <provider>`, commit the version IDs, then deploy.
 - No SES yet: until Stage 15, prod uses Cognito's default email sender, which has a low daily
   limit. Don't open prod to users before Stage 15 is done.
 
@@ -1462,7 +1895,7 @@ affecting each other (AD-14).
 - Run the smoke suite against **prod**.
 - Run `test_environment_isolation.py`.
 - Run `tests/integration/test_residency.py` (all environments): every `Takeoff-*` stack is in
-  `eu-west-2`; every log group, bucket, queue and User Pool is in `eu-west-2`.
+  `eu-west-2`; every log group, bucket, table, queue and User Pool is in `eu-west-2`.
 - Infra: prod buckets and User Pool have `RETAIN` removal policies; prod has no test app client.
 
 **Manual / sanity checks**
@@ -1673,8 +2106,10 @@ the assumption is given; confirm it, or change the plan. When a decision is made
 | DN-15 | **Cost targets**, **budget alert amount** and **alarm recipients** | Stage 13 | None yet. | Cost targets are an open question in the requirements. |
 | DN-16 | **Log retention** periods | Stage 1 (review in Stage 13) | 30 days in dev and test, 1 year in prod; applied to the API log groups from Stage 1. | May be driven by compliance needs (DN-18). |
 | DN-17 | **Availability targets, backup and retention** beyond 30-day S3 versioning | Stage 14 | S3 versioning only; no cross-region copy; no Cognito backup. | Cognito user pools can't be restored from a backup, so losing the prod pool means users must sign up again. `RETAIN` and deletion protection lower that risk. |
-| DN-18 | **Compliance**: GDPR data export, account deletion, privacy notice | Before prod launch | Not built. | Account deletion would delete the Cognito user and everything under `users/{sub}/`. That's a new API route and stage. |
+| DN-18 | **Compliance**: GDPR data export, account deletion, privacy notice | Before prod launch | Not built. | Account deletion would delete the Cognito user, everything under `users/{sub}/`, the user's records in the users table and any approval of their address (Stage 5a). That's a new API route and stage. |
 | DN-19 | **Release process**: manual `cdk deploy` or a CI/CD pipeline, and how changes are promoted dev → test → prod | Stage 14 | Manual deploys from a developer machine. | A pipeline would run the infra and unit tests on every change and the integration suite before promotion. |
+| DN-24 | **Prod access at launch**: invitation-only or open to anyone who signs up | Before prod launch | Invitation-only, with users approved by the administrator (Stage 5a). | If many people are added, or by people without AWS access, an admin page would replace the script. |
+| DN-25 | **Lifetime of upload and download links** (presigned URLs) | Stage 8 | Upload: not set. Download: 5 minutes (AD-9, Stage 12). | Links already issued still work after a user is removed, so AZ-4 needs them to expire within minutes. The upload link must last long enough for a user on a slow connection to send a 20 MB PDF. |
 
 ---
 

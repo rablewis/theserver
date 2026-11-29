@@ -1,8 +1,9 @@
 # Data Design
 
-How project data is stored in S3, and how the web app and server work with it. Covers
-requirements DA-1 to DA-8 in [`../high-level-requirements.md`](../high-level-requirements.md)
-and decisions AD-3, AD-6 to AD-12 and AD-25 in [`decisions.md`](decisions.md).
+How project data is stored in S3 and authorised users in DynamoDB, and how the web app and server
+work with them. Covers requirements DA-1 to DA-8 and AZ-1 to AZ-5 in
+[`../high-level-requirements.md`](../high-level-requirements.md)
+and decisions AD-3, AD-6 to AD-12, AD-25 and AD-32 to AD-35 in [`decisions.md`](decisions.md).
 
 ## S3 layout (data bucket)
 
@@ -21,6 +22,26 @@ users/{sub}/
   User-defined names are kept in `projects.json`, never in S3 keys.
 - The original file name of an uploaded PDF is stored as S3 object metadata
   (`x-amz-meta-filename`), set by the presigned upload.
+
+## Authorised users (users table)
+
+One DynamoDB table per environment, `takeoff-<env>-users`, with string keys `pk` and `sk` (AD-32):
+
+| Record | `pk` | `sk` | Other attributes | Written by |
+| --- | --- | --- | --- | --- |
+| **Approved** address | `APPROVED` | address | `added` (UTC time) | Scripts |
+| **Address to `sub`** | `EMAIL#<address>` | `sub` | | Sign-in Lambda |
+| **`sub` to address** | `SUB#<sub>` | `MAP` | `email` | Sign-in Lambda |
+| **Authorised** `sub` | `AUTH#<sub>` | `AUTH` | | Sign-in Lambda, scripts |
+
+- Addresses are in lower case with no surrounding spaces, and are compared whole.
+- Every read is strongly consistent.
+- A user is mapped only if they have an email address that counts (AD-34), so a Facebook user with
+  no address has no records.
+- The API can read only `AUTH#` records, which contain no email address.
+- An authorised record is written only in a transaction that checks the address is still approved,
+  and removal deletes the approval **before** the authorised records. The order of every step is in
+  Stage 5a of [`../development-plan.md`](../development-plan.md).
 
 ## Project list (`projects.json`)
 
@@ -103,6 +124,36 @@ A project holds only a handful of files, so one listing call is enough.
 
 ## Main flows
 
+### Sign in, and check authorisation
+
+```mermaid
+sequenceDiagram
+    participant Admin as Scripts (allow-user, revoke-user)
+    participant App as Web app
+    participant Cog as Cognito
+    participant Sign as Sign-in Lambda
+    participant Users as Users table
+    participant API as API Gateway + API Lambda
+
+    Admin->>Users: allow-user: approve the address, authorise any mapped sub
+    App->>Cog: sign in, or refresh tokens
+    Cog->>Sign: pre token generation trigger (sub, email)
+    Sign->>Users: record the map, authorise the sub if its address is approved
+    Sign-->>Cog: event unchanged
+    Cog-->>App: ID and access tokens
+    App->>API: request + access token
+    API->>Users: read the sub's authorised record
+    alt authorised
+        API-->>App: response
+    else not authorised
+        API-->>App: 403 not_authorised
+    end
+    Admin->>Users: revoke-user: remove the approval, then its authorised subs
+    App->>API: next request, same token
+    API->>Users: read the sub's authorised record (none)
+    API-->>App: 403 not_authorised
+```
+
 ### Upload a PDF and generate images
 
 ```mermaid
@@ -134,6 +185,9 @@ the list straight away. It then deletes every object in the project's folder. Ol
 versions are removed later by the lifecycle rule.
 
 ## API outline (draft)
+
+Every route needs a valid access token (401 otherwise) and an authorised user (403 with the code
+`not_authorised` otherwise). If the users table can't be read, routes return 503.
 
 | Method and path | Purpose |
 | --- | --- |
