@@ -354,7 +354,7 @@ on its own before anything depends on it. It returns no user data until authenti
 added in Stage 5, and has no data bucket access until Stage 3.
 
 The later stages fill in what this stage can't have yet: Stage 2 adds CORS for the site origin
-and `apiUrl` in `config.json`, Stage 3 gives the Lambda access to the data bucket, and Stage 5
+and `apiOrigin` in `config.json`, Stage 3 gives the Lambda access to the data bucket, and Stage 5
 adds the JWT authorizer.
 
 **Site stack switched off (done before this stage).** The SPA hosting code (Stage 2) is
@@ -404,7 +404,8 @@ is a container image and is packaged differently.
     CloudFormation names them after the stack (`Takeoff-<env>-Api-…`), which is what the
     `Takeoff-*` log-group permissions below expect; a name such as `/aws/lambda/…` or
     `/aws/apigateway/…` would fall outside them;
-  - outputs `ApiUrl` (Stage 5 removes its trailing slash) and `AccessLogGroupName`.
+  - outputs `ApiOrigin` (built as `ApiUrl`, with a trailing slash; Stage 5 renames it and removes the
+    slash) and `AccessLogGroupName`.
 - `infra/takeoff_infra/environment.py`: `build_stacks` adds the Api stack
   (`Takeoff-<env>-Api`).
 - `infra/takeoff_infra/access.py`:
@@ -469,7 +470,7 @@ In this order:
 
 **Manual / sanity checks**
 
-- `curl $ApiUrl/v1/projects` returns `{"projects": []}`.
+- `curl $ApiOrigin/v1/projects` returns `{"projects": []}`.
 
 ---
 
@@ -502,7 +503,8 @@ built and deployed.
   old files under `_app/immutable/` (a browser with the previous `index.html` still open may
   load them, and they never change); writes
   `config.json` with the settings that exist so far (in Stage 2 `environment`, the environment
-  name, and `apiUrl`, from the Api stack's `ApiUrl` output (without a trailing slash from Stage 5);
+  name, and `apiOrigin`, from the Api stack's `ApiOrigin` output (built as
+  `apiUrl`; Stage 5 renames it);
   Stage 4 adds the Cognito details);
   and invalidates CloudFront.
 - `infra/takeoff_infra/stacks/api.py`: adds CORS on the HTTP API for the site origin (and
@@ -554,7 +556,7 @@ some outside the UK, which AD-22 allows. API calls and file transfers go straigh
   site buckets, and only the two CloudFront invalidation actions.
 - Unit (`tests/unit/test_upload_site.py`, with moto): hashed assets get a long cache;
   `index.html` and `config.json` get no cache; `config.json` holds `environment` (the
-  environment name) and `apiUrl` (from the Api stack's `ApiUrl` output);
+  environment name) and `apiOrigin` (from the Api stack's `ApiOrigin` output);
   files that are no longer in the build are deleted, apart from old files under
   `_app/immutable/`, which are kept.
 - Integration (`tests/integration/test_access.py`): the new S3 actions are allowed for
@@ -758,7 +760,7 @@ In this order:
 - **Administrator:** in the S3 console, the data bucket shows "Bucket and objects not
   public". (`takeoff-devops` can't do this: the console needs `s3:ListAllMyBuckets`,
   `s3:GetBucketPolicyStatus` and other permissions it doesn't have.)
-- `curl $ApiUrl/v1/projects` still returns `{"projects": []}`: the API still works after
+- `curl $ApiOrigin/v1/projects` still returns `{"projects": []}`: the API still works after
   the Lambda's bundle and role changed. Nothing in `lambdas/api/` imports `common` or
   `ulid` yet, so this doesn't show they load on Lambda; Stage 6 is the first stage that
   runs them there.
@@ -891,7 +893,7 @@ The same set-up applies to test and prod (Stage 14); Stage 15 changes the sender
 - `scripts/dev/upload_site.py`: adds the sign-in settings to `config.json`, read from the Auth
   stack's outputs: `region` (`eu-west-2`), `userPoolId`, `spaClientId` and `loginDomain` (the
   full host name). It never writes the test client's ID, and fails with a clear message if the
-  Auth stack has no outputs yet (as it does for `ApiUrl`). Run `just upload-site <env> <build
+  Auth stack has no outputs yet (as it does for `ApiOrigin`). Run `just upload-site <env> <build
   dir>` again after deploying, so the site's `config.json` gets the new keys.
 - `site_placeholder/index.html`: a minimal sign-in for the browser checks, in plain JavaScript
   with no libraries. It reads `config.json`; *Sign in* sends the browser to
@@ -1255,13 +1257,15 @@ caller's identity comes only from that token (AP-3, AD-33).
 
 **Before this stage:** Stage 4 is deployed. Stages 4a and 4b aren't needed. `Takeoff-cf-exec` already
 allows what the authorizer needs, so there is no `just deploy-access`. Tell the front-end team that
-the SPA sends its **access token** as the bearer token (AD-33), and that `apiUrl` loses its trailing
-slash (below).
+the SPA sends its **access token** as the bearer token (AD-33), and that `apiUrl` in `config.json` is
+renamed and loses its trailing slash (below).
 
-**API URL.** `ApiUrl`, and `apiUrl` in `config.json`, hold the scheme and host name of the API only,
+**API origin.** This stage renames the `ApiUrl` output to `ApiOrigin`, and `apiUrl` in `config.json` to
+`apiOrigin`. No copy is kept under the old names. They hold the scheme and host name of the API only,
 with **no trailing slash**: `https://<api id>.execute-api.eu-west-2.amazonaws.com`. The API has its
 own host name, different from the SPA's. Callers add a path that starts with `/`, meaning from the
-root of the API's host: `${apiUrl}/v1/projects`. An SPA that uses `apiUrl + "v1/projects"` must change.
+root of the API's host: `${apiOrigin}/v1/projects`. An SPA that reads
+`apiUrl`, or adds a path without the leading `/`, must change.
 
 **Python files**
 
@@ -1278,10 +1282,12 @@ root of the API's host: `${apiUrl}/v1/projects`. An SPA that uses `apiUrl + "v1/
     `default_integration` and can't be given an authorizer of its own;
   - the `OPTIONS /{proxy+}` preflight route (Stage 2) would inherit it, so that route sets
     `HttpNoneAuthorizer`: browsers send preflights without a token;
-  - the `ApiUrl` output becomes `http_api.api_endpoint`, which has no trailing slash, instead of
-    `stage.url`. It is right only for the `$default` stage, which adds no path;
+  - the `ApiUrl` output is replaced by `ApiOrigin`, whose value is `http_api.api_endpoint`, which has
+    no trailing slash, instead of `stage.url`. No other stack imports it. It is right only for the `$default` stage, which adds no path;
   - the access log gets `"authorizerError": "$context.authorizer.error"`, which shows why a token was
     refused.
+- `scripts/dev/upload_site.py`: `config.json` gets `apiOrigin`, from the `ApiOrigin` output, instead of
+  `apiUrl`.
 - `lambdas/api/auth.py`: `caller_sub(event)` reads `sub` **only** from the authorizer's JWT
   claims. It refuses with 401 (code `unauthorized`, in the shared error shape) if there are no
   claims or no `sub`, or if `token_use` isn't `access` (the authorizer also accepts ID tokens
@@ -1292,22 +1298,24 @@ root of the API's host: `${apiUrl}/v1/projects`. An SPA that uses `apiUrl + "v1/
   which the handlers in `errors.py` turn into the shared error shape; an error raised outside the
   resolver would miss them. Stage 5a adds its check to the middleware.
 - `site_placeholder/index.html`: after sign-in, calls `GET /v1/projects` with the access token and
-  shows the status of the response. It uses `${apiUrl}/v1/projects`. The automated tests sign in through the test client, so this is
-  what shows that the SPA client's tokens work.
+  shows the status of the response. It uses `${apiOrigin}/v1/projects`. The automated tests sign in
+  through the test client, so this is what shows that the SPA client's tokens work.
 - `tests/resource_coverage.py`: the authorizer (`HttpApi/JwtAuthorizer/Resource`) maps to
   `test_api_auth.py::test_no_token_is_401`.
 - Existing tests that change:
   - `tests/infra/test_api.py`: `test_no_authorizer_yet` is replaced by the authorizer tests below;
-  - `tests/infra/test_api.py`: `test_outputs` also checks that `ApiUrl` is the API's endpoint, with no
-    trailing slash;
-  - `tests/unit/test_upload_site.py`: the sample `ApiUrl` has no trailing slash;
+  - `tests/infra/test_api.py`: `test_outputs` expects `ApiOrigin`, not `ApiUrl`, and checks that it is the
+    API's endpoint, with no trailing slash;
+  - `tests/unit/test_upload_site.py` and `tests/integration/test_site.py`: use `ApiOrigin` and
+    `apiOrigin`. The sample value has no trailing slash, and `apiUrl` isn't in `config.json`;
   - `tests/infra/test_auth.py`: `test_outputs` requires the named outputs but allows CDK's generated
     exports (`ExportsOutput…`);
   - `tests/unit/test_api_handler.py`: the events carry an access token's claims, apart from the
     `OPTIONS` events;
   - `tests/integration/test_api.py`: the Stage 1 tests and
     `test_simple_request_from_site_origin_gets_cors_header` (Stage 2) send a `test_user` access
-    token. It no longer strips a slash from `ApiUrl`. Its 429-retry helper moves to a module shared with `test_api_auth.py`, and its
+    token. Its `api_url` fixture becomes `api_origin`, from the `ApiOrigin` output, and no longer strips
+    a slash. Its 429-retry helper moves to a module shared with `test_api_auth.py`, and its
     "unauthenticated skeleton" docstring is updated.
 
 **AWS resources:** a JWT authorizer on the existing HTTP API, and exports on the Auth stack.
@@ -1316,9 +1324,10 @@ In this order:
 
 1. `just check`.
 2. `takeoff-devops`: `just deploy dev` adds the exports to Auth, then the authorizer to the API, and
-   changes the `ApiUrl` output.
-3. `just upload-site dev site_placeholder`, so `config.json` gets the new `apiUrl`. Until then
-   `tests/integration/test_site.py` fails, because it compares the two.
+   replaces the `ApiUrl` output with `ApiOrigin`.
+3. `just upload-site dev site_placeholder`, so `config.json` gets `apiOrigin`. It must come after the
+   deploy, because the script reads the new output. Until it is done,
+   `tests/integration/test_site.py` fails.
 4. `just integration dev`.
 5. The manual / sanity checks below.
 
@@ -1349,8 +1358,8 @@ In this order:
 
 **Manual / sanity checks**
 
-- `curl $ApiUrl/v1/projects` returns 401.
-- `apiUrl` in the site's `config.json` has no trailing slash.
+- `curl $ApiOrigin/v1/projects` returns 401.
+- The site's `config.json` has `apiOrigin`, with no trailing slash, and no `apiUrl`.
 - In a browser, sign in on the placeholder page: it shows that the API call returned 200. After
   signing out, the page makes no call.
 - **Expired token:** copy the access token from the browser's session storage, and after more than
@@ -2035,7 +2044,7 @@ setting its domain settings in `config.py`; no other code changes.
 
 What is deliberately left out, to keep the stage simple (AD-22):
 
-- **No API custom domain.** The SPA reads the API URL from `config.json`, so users never see
+- **No API custom domain.** The SPA reads the API origin from `config.json`, so users never see
   it, and CORS depends on the site's origin, not the API's. An `api.<domain>` host (a
   regional API Gateway custom domain with an `eu-west-2` certificate) can be added later
   without users noticing.
