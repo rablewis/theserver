@@ -1,5 +1,8 @@
 {
     "permissions": {
-        "additionalDirectories": ["../take-off-backend"]
+        "additionalDirectories": [
+            "../take-off-backend",
+            "../Take-off"
+        ]
     }
 }
