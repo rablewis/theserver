@@ -1394,6 +1394,11 @@ so anyone can still sign up and sign in.
 
 This comes before Stage 8, so that no route that reads or writes user data exists without it.
 
+**Before this stage:** Stage 5 is deployed to dev. Stages 4a and 4b aren't needed. `takeoff-admin` is
+available for step 2. The administrator has nothing to do for dev; their own permissions on prod's
+table (below) are needed by Stage 16. Tell the front-end team what a refused user sees (below): the
+403 and 503 responses, and that neither may send the user back to sign-in.
+
 **The table.** One per environment, `takeoff-<env>-users`, with string keys `pk` and `sk`:
 
 | Record | `pk` | `sk` | Other attributes | Written by |
@@ -1444,6 +1449,15 @@ Every read is strongly consistent.
   failure. The map records are kept. The removal is complete when the script finishes.
 - **API request:** reads `AUTH#<sub>`. No record means 403.
 
+**Transaction conflicts.** A transaction can be cancelled because a condition failed, or because
+another write to the same record was in progress (the cancellation reason `TransactionConflict`; a
+single write gets `TransactionConflictException`). They must be told apart. A failed condition is an
+answer: the approval or the map has changed, so there is nothing to write. A conflict is not: if any
+cancellation reason is a conflict, the transaction is tried again. Scripts retry with backoff, and if
+conflicts persist they stop with an error that says the command must be run again. `revoke-user` never
+reports success, or leaves a `sub` out, because of a conflict. The sign-in Lambda retries while it has
+time (below). Any other cancellation reason is an error.
+
 **Immediate removal.** The API keeps nothing between requests, so the first request after
 `revoke-user` finishes is refused, even with a valid token. What removal doesn't stop: a request
 already in progress, data already in the browser, and a presigned URL already issued, until it
@@ -1454,8 +1468,20 @@ see the same data as before.
 **If the sign-in Lambda fails.** Cognito fails the sign-in if the trigger returns an error or takes
 more than 5 seconds. So the Lambda catches every error, logs it with the `sub` only, and returns the
 event unchanged: the user is signed in, and their records are put right the next time they sign in
-or refresh. Its DynamoDB client has short timeouts and few retries, to stay well under 5 seconds. A
-failure never authorises anyone, but it can delay a change of address taking effect.
+or refresh. A failure never authorises anyone, but it can delay a change of address taking effect.
+
+A Lambda timeout can't be caught, so the Lambda must finish before one:
+
+- The Lambda's timeout is set to **4 seconds** (CDK's default is 3). Cognito's 5 seconds also includes
+  a cold start, so the module imports little.
+- All its DynamoDB calls together have a limit of **2.5 seconds** from the start of the handler, kept
+  with a deadline: no call or retry starts unless its longest possible time still fits. When it
+  doesn't, the Lambda logs an error and returns the event unchanged.
+- Its DynamoDB client has a connect timeout and a read timeout of 0.5 seconds each, and no SDK
+  retries. The Lambda's own code does any retry, so that the deadline covers it.
+- The client is created while Lambda starts, when there is more CPU, so that it doesn't use up the 2.5
+  seconds. An error there is caught, and the handler tries again. The settings are read inside the code
+  that catches errors.
 
 **A changed address** takes effect when Cognito next issues tokens, so within about an hour for
 someone using the app (access tokens last 1 hour).
@@ -1464,27 +1490,37 @@ someone using the app (access tokens last 1 hour).
 shared error shape, which the SPA can tell apart from 401 (sign in again). The SPA shows a message
 that the account has no access, and a sign-out button (tell the front-end team). It must not send
 the user back to sign-in, which would loop. If the table can't be read, nobody is let in, and routes
-return **503** with the code `service_unavailable`, so that a fault isn't shown as "no access".
+return **503** with the code `service_unavailable`, so that a fault isn't shown as "no access". The
+API's DynamoDB client has a connect timeout and a read timeout of 1 second each, and one retry.
+With botocore's defaults (60 seconds) a table that doesn't respond would run into the API Lambda's
+10-second timeout, and the caller would get API Gateway's own 5xx instead.
 
 **Python files**
 
 - `infra/takeoff_infra/stacks/users.py`: the `Takeoff-<env>-Users` stack: the table, on-demand,
-  encrypted, with point-in-time recovery, the environment's removal policy, and deletion protection
-  in prod. `users_table_name(config)` returns its name, which Auth and Api use, so there is no
+  with point-in-time recovery, the environment's removal policy, and deletion protection
+  in prod. It is a `dynamodb.Table` (`AWS::DynamoDB::Table`), not a `TableV2`, which makes a
+  `GlobalTable` and needs other permissions. It is encrypted at rest (NF-1) with DynamoDB's default
+  key, owned by AWS (`TableEncryption.DEFAULT`), so no policy needs KMS permissions.
+  `users_table_name(config)` returns its name, which Auth and Api use, so there is no
   CloudFormation export (as for the data bucket, Stage 3). Output `UsersTableName`.
 - `infra/takeoff_infra/environment.py`: `build_stacks` adds the Users stack, and makes Auth and Api
   depend on it.
-- `infra/takeoff_infra/stacks/auth.py`: the sign-in Lambda (Python 3.13, arm64, 512 MB, code from
-  `bundling.py`, an explicit log group as in Stage 1), set as the pool's pre token generation
-  trigger. Its role gets `dynamodb:GetItem`, `PutItem`, `DeleteItem` and `ConditionCheckItem` on
-  this environment's table only. Adding the trigger updates the pool in place. The stack now has
-  one IAM role, so the Stage 4 test that it has none changes.
+- `infra/takeoff_infra/stacks/auth.py`: the sign-in Lambda (Python 3.13, arm64, 512 MB, a 4-second
+  timeout, code from `bundling.py`, an explicit log group as in Stage 1, and `USERS_TABLE`,
+  `TAKEOFF_ENV` and `POWERTOOLS_SERVICE_NAME` in its environment), set as the pool's pre token
+  generation trigger. Its role gets `dynamodb:GetItem`, `PutItem`, `DeleteItem` and
+  `ConditionCheckItem` on this environment's table only. Adding the trigger updates the pool in
+  place. The stack now has one IAM role, so the Stage 4 test that it has none changes, and so does
+  the module's docstring.
 - `infra/takeoff_infra/stacks/api.py`: the API Lambda gets `USERS_TABLE`, and `dynamodb:GetItem` on
   this environment's table, limited to keys starting `AUTH#` (`dynamodb:LeadingKeys`). It can't
   read any email address or change who is authorised.
-- `lambdas/common/users.py`: `normalise(email)`, the table's keys, and the transactions above, shared
-  by the sign-in Lambda and the script; `forget_user(sub)` deletes all of one user's records except
-  the approval (for the tests now, and account deletion later, DN-18).
+- `lambdas/common/users.py`: `normalise(email)`, the table's keys, and the transactions above, with
+  their handling of conflicts, shared by the sign-in Lambda and the script. The caller passes in the
+  DynamoDB client and the retry limit, which differ between the two; `forget_user(sub)` deletes
+  all of one user's records except the approval (for the tests now, and account deletion later,
+  DN-18).
 - `lambdas/sign_in/handler.py`: the sign-in Lambda. It uses only the trigger event. AWS doesn't
   document that `sub` and `email_verified` are always in the event, so a missing one counts as
   untrusted, and the integration tests and browser checks confirm they are there.
@@ -1493,12 +1529,14 @@ return **503** with the code `service_unavailable`, so that a fault isn't shown 
     Cognito.
   - `email_verified` is read as true only for `true` or the string `"true"`.
 - `lambdas/api/authorization.py`: checks the caller's `sub` (from `caller_sub`) with a strongly
-  consistent read.
+  consistent read, using a client with the short timeouts above. It raises Powertools'
+  `ForbiddenError` if there is no authorised record, and `ServiceUnavailableError` if the read fails.
 - `lambdas/api/handler.py`: the Stage 5 middleware checks authorisation straight after
   `caller_sub`, before any route code, for every request except `OPTIONS` (preflights carry no token and get an empty
   response). A new route is therefore covered without its author doing anything, and unknown paths
   get 403, not 404, for an unauthorised caller. Each refusal is logged with the caller's `sub`.
-- `lambdas/api/errors.py`: 503 gets the code `service_unavailable`.
+- `lambdas/api/errors.py`: the code for 403 changes from `forbidden` to `access_denied` (no route
+  returns 403 for any other reason), and 503 gets the code `service_unavailable`.
 - `scripts/ops/authorised_users.py` and the recipes `just allow-user <env> <email> [profile]`,
   `just revoke-user <env> <email> [profile]` and `just list-users <env> [profile]` (the profile
   defaults to `takeoff`):
@@ -1506,11 +1544,20 @@ return **503** with the code `service_unavailable`, so that a fault isn't shown 
     `allow-user` and `revoke-user` say how many `sub`s they changed;
   - it stops if the profile's account isn't the Take-off account (as `deploy.py` does), and rejects
     anything that doesn't look like one email address;
+  - it adds `lambdas/` to `sys.path`, as well as the repository root, before importing
+    `common.users`. pytest adds both itself, so only `tests/unit/test_scripts_run.py`, which runs each
+    script as a file, would notice this missing;
   - **prod** needs the typed `prod` confirmation for changes, and refuses the `takeoff` profile:
     the administrator runs it with their own profile. `list-users` needs no confirmation.
 - `infra/takeoff_infra/access.py`, all limited to `eu-west-2`:
-  - `Takeoff-cf-exec`: the DynamoDB actions CloudFormation needs to create, read, update, tag and
-    delete tables and their point-in-time recovery, on `table/takeoff-*`. No item actions;
+  - `Takeoff-cf-exec`, on `table/takeoff-*`: `dynamodb:CreateTable`, `UpdateTable`, `DeleteTable`,
+    `DescribeTable`, `TagResource`, `UntagResource`, `ListTagsOfResource`,
+    `UpdateContinuousBackups`, `DescribeContinuousBackups`, and the other actions that
+    CloudFormation's read handler for `AWS::DynamoDB::Table` lists: `DescribeTimeToLive`,
+    `DescribeContributorInsights`, `DescribeKinesisStreamingDestination` and `GetResourcePolicy`. No
+    item actions: the resource type's schema also lists some, with KMS, Kinesis and S3 actions, for
+    features that aren't used here. The first deploy confirms the list
+    (`cloudformation:DescribeStackEvents` shows any refusal);
   - `Takeoff-boundary`: the item actions above on `table/takeoff-*`;
   - `Takeoff-devops-scripts`: `dynamodb:GetItem`, `PutItem`, `DeleteItem`, `ConditionCheckItem`,
     `Query`, `DescribeTable` and `DescribeContinuousBackups` on `table/takeoff-dev-users` and
@@ -1524,13 +1571,23 @@ return **503** with the code `service_unavailable`, so that a fault isn't shown 
   actions and `Query` on prod's table. `takeoff-admin` gets no access.
 - `site_placeholder/index.html`: shows whether the account is authorised, from the API call added in
   Stage 5 (403 and `access_denied` means not), so the browser checks can be done.
-- `pyproject.toml`: `moto` gets the `dynamodb` extra; `uv.lock` updated.
 - `tests/cognito_users.py` and `tests/conftest.py`: `test_user` and `second_test_user` are approved
   before they sign in, with the script's own functions, so the tests in later stages don't change.
   Two fixtures are added: `unlisted_test_user`, and `unverified_test_user` (approved address, with
   `email_verified=false`). Each fixture removes its approval and calls `forget_user` afterwards. The
   sweep at the start of a session does the same for the stale users it deletes, and removes
   approvals matching `test-<uuid>@example.com` that are more than a day old.
+- Existing tests that change, apart from those in *Automated tests* below:
+  - `tests/unit/test_app.py`: `test_builds_site_auth_data_then_api_stack` expects the Users stack too,
+    and is renamed;
+  - `tests/unit/test_api_handler.py`: the tests with an access token's claims use a moto table in which
+    that `sub` is authorised, including `test_route_code_runs_only_with_an_access_token`;
+  - `tests/unit/test_cognito_users.py`: has a moto users table, and checks that the fixtures approve,
+    remove the approval and forget the user, and that the sweep removes only stale test approvals;
+  - `tests/infra/test_auth.py`: `_build` uses the app from `tests/helpers.py` (its `_app` made public),
+    not a bare `App()`. Otherwise the new Lambda makes these tests bundle with uv.
+- `README.md` (in `take-off-backend`): the Users stack, the sign-in Lambda, `authorised_users.py` and
+  its three recipes.
 - `tests/resource_coverage.py`: the table maps to `test_users_table_settings`; the sign-in Lambda,
   its role, policy, log group and invoke permission to
   `test_approved_user_is_authorised_at_sign_in`; and the API Lambda's policy to
@@ -1548,21 +1605,26 @@ In this order:
 2. `takeoff-admin`: `just deploy-access`, which deploys new versions of `Takeoff-cf-exec`,
    `Takeoff-boundary` and `Takeoff-devops-scripts`. The policy names are unchanged, so the
    administrator has nothing to attach.
-3. `takeoff-devops`: `just deploy dev`. Nobody is authorised until the next step.
-4. `takeoff-devops`: `just allow-user dev <email>` for each dev tester, leaving one off for the
+3. `takeoff-devops`, from `infra/`: `npx cdk diff Takeoff-dev-Auth -c env=dev --profile takeoff`. The
+   User Pool must be shown as modified, **not** replaced: replacing it would delete every dev user.
+   Stop if it isn't.
+4. `takeoff-devops`: `just deploy dev`. Nobody is authorised until the next step.
+5. `takeoff-devops`: `just allow-user dev <email>` for each dev tester, leaving one off for the
    manual checks. Testers who signed up before this stage must sign in again (or refresh) once.
-5. `just upload-site dev site_placeholder`.
-6. `just integration dev`.
-7. The manual / sanity checks below.
+6. `just upload-site dev site_placeholder`.
+7. `just integration dev`.
+8. The manual / sanity checks below.
 
 **Automated tests**
 
-- Infra (`tests/infra/test_users.py`): the table's name, keys, on-demand billing, encryption and
-  point-in-time recovery; it is retained with deletion protection in prod and destroyed in dev and
-  test.
+- Infra (`tests/infra/test_users.py`): the table's type, name, keys, on-demand billing, default
+  encryption (no KMS key) and point-in-time recovery; it is retained with deletion protection in
+  prod and destroyed in dev and test.
 - Infra (`tests/infra/test_auth.py`): the pool's only trigger is the sign-in Lambda; only this pool
   may invoke it; the stack's only role is the Lambda's, with exactly the four item actions on this
-  environment's table. Adding the trigger doesn't replace the pool.
+  environment's table; the Lambda's timeout is 4 seconds and it has `USERS_TABLE`. The pool's logical
+  ID is still the one deployed in Stage 4 (written in the test): a new ID would replace the pool.
+  Step 3 checks the rest, because a template alone doesn't show replacement.
 - Infra (`tests/infra/test_api.py`): the API role's only DynamoDB permission is `GetItem` on this
   environment's table, for `AUTH#` keys; its S3 permissions are unchanged.
 - Infra (`tests/infra/test_access.py`): `Takeoff-cf-exec` has no DynamoDB item actions;
@@ -1572,7 +1634,10 @@ In this order:
   again; several `sub`s on one address; repeats change nothing; case and surrounding spaces are
   ignored; `+tag` and same-domain addresses aren't matched. **Overlaps**, by running one operation
   between the steps of the other: sign-in with `revoke-user` never leaves the `sub` authorised, and
-  sign-in with `allow-user` always ends with it authorised.
+  sign-in with `allow-user` always ends with it authorised. **Conflicts**, with `Stubber`: a
+  `TransactionConflict` (alone, or together with a failed condition) and a
+  `TransactionConflictException` are retried; persistent ones raise an error; a failed condition alone
+  isn't retried.
 - Unit (`tests/unit/test_sign_in.py`, with moto):
   - Verified email and Google users are mapped, and authorised if approved. Unverified ones, and
     those with a missing or `"false"` `email_verified`, aren't.
@@ -1582,19 +1647,25 @@ In this order:
     removed address loses its authorisation.
   - The event is returned unchanged, including when DynamoDB fails or the event is malformed. Logs
     have no email address. Nothing is written when nothing has changed.
+  - No DynamoDB call or retry starts if it might not finish by the deadline, and the event is still
+    returned. The client has the timeouts above and no SDK retries. A missing `USERS_TABLE` doesn't
+    fail sign-in.
 - Unit (`tests/unit/test_authorization.py`, with moto): only a `sub` with an authorised record is let
   in; map records alone aren't enough; a change applies to the very next call in the same Lambda
-  instance; a read failure gives 503; a `sub` in headers, query or body is ignored.
+  instance; a read failure and a timeout give 503; the client's timeouts and retries keep the longest
+  possible wait well under the API Lambda's 10 seconds; a `sub` in headers, query or body is ignored.
 - Unit (`tests/unit/test_authorised_users.py`, with moto): the three commands; `revoke-user` can be run
-  again after failing part way; invalid addresses are refused; prod needs the typed confirmation,
-  refuses the `takeoff` profile, and no terminal cancels it.
+  again after failing part way, and exits with an error if conflicts persist; invalid addresses
+  are refused; prod needs the typed confirmation, refuses the `takeoff` profile, and no terminal
+  cancels it.
 - Unit (`tests/unit/test_api_handler.py`): an unauthorised caller gets 403 and `access_denied`
   on every registered route and on an unknown path, and no route code runs; `OPTIONS` still
   returns 204.
 - Integration (`tests/integration/test_access.py`): the new DynamoDB actions are allowed for
   `takeoff-devops` on dev's table in `eu-west-2`, and denied in `us-east-1` and on prod's table.
 - Integration (`tests/integration/test_api_authorization.py`):
-  - `test_users_table_settings`: the table's encryption, point-in-time recovery and billing mode.
+  - `test_users_table_settings`: the table's point-in-time recovery and billing mode, and its
+    encryption: `DescribeTable` returns no `SSEDescription`, which means the default key, owned by AWS.
   - `test_approved_user_is_authorised_at_sign_in`: `test_user`, approved before signing in, gets 200
     and `{"projects": []}`.
   - `unlisted_test_user` signs in successfully, and gets 403 and `access_denied`.
