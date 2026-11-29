@@ -765,10 +765,8 @@ In this order:
 
 ## Stage 4: Authentication (Cognito, email accounts)
 
-**Status: partially done (2026-11-29).** The code and tests are written, with each external provider
-switched on by its own stage (see "Identity providers" below), and the infra and unit tests pass.
-Nothing is deployed, so the integration tests and the manual / sanity checks have not been run.
-**Next:** the steps under "AWS resources".
+**Status: complete (2026-11-29).** Deployed to dev (`take-off-backend` commit `ab2d50d`); all the Stage 4
+automated tests and manual / sanity checks pass.
 
 **Goal:** AU-1, AU-4, AU-5 and AU-6 (AD-5), with the pool settings in AD-26 to AD-28, AD-30 and
 AD-31. Sign-in has three providers, each set up, deployed and tested on its own:
