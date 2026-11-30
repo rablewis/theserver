@@ -1717,8 +1717,10 @@ prod is decided for Stage 17 (DN-27). The server side is still deployed with `ju
   keeps showing it from its service worker's cache.
 
 **The repositories (AD-36).** The SPA is `PentlandForge/Take-off`. It and
-`PentlandForge/take-off-backend` are private, and the organisation is on GitHub's Free plan. Two people
-can push to `Take-off`, and both may deploy to dev. On Free, GitHub can't protect `main`.
+`PentlandForge/take-off-backend` are private, and the organisation is on GitHub's Free plan. Three
+accounts can push to `Take-off` (two people's, and `pforge-admin`), and all may deploy to dev. On Free,
+GitHub can't protect `main`. This is accepted for now, with no security settings beyond those GitHub
+already enforces (decided on 2026-11-30).
 
 **The SPA repository** (reviewed on 2026-11-29, at commit `e097dde`):
 
@@ -1728,33 +1730,19 @@ can push to `Take-off`, and both may deploy to dev. On Free, GitHub can't protec
 | GitHub IDs | Owner (`PentlandForge`) `314939196`; repository `1158733288` |
 | OIDC `sub` | The format with IDs is on (`use_immutable_subject`), and the claim isn't customised |
 | Packages and Node.js | npm, with `package-lock.json`. Node.js 24 in the workflows, 24.13.1 locally. `.npmrc` sets `engine-strict` |
-| Scripts | `check` (types, with svelte-check), `test` (Vitest), `test:e2e` (Playwright), `build`. **No linter** |
+| Scripts | `check` (types, with svelte-check), `test` (Vitest), `test:e2e` (Playwright), `build` |
 | State of `main` | `npm ci`, `check` and `build` succeed. All 1,702 unit tests pass, in about 70 seconds |
 | Build | `build/`: 3.3 MB, 37 files under `_app/immutable/`, and one page, `index.html`. No environment variables are needed |
 | SvelteKit | `adapter-static` with `fallback: 'index.html'` and no base path, as needed. `ssr` and `version.name` aren't set |
 | Routes | `/`, `/table`, `/annotation`, `/specification` |
 | Service worker | Yes: the app works offline (below) |
-| Workflows | `unit-tests.yml` (every push) and `e2e-tests.yml` (pull requests). **Both are switched off** (below) |
+| Workflows | `unit-tests.yml` (every push) and `e2e-tests.yml` (pull requests). `unit-tests.yml` is on; `e2e-tests.yml` is switched off (checked on 2026-11-30) |
 | Existing hosting | None: no GitHub Pages or other host's settings |
 | `robots.txt` | Allows everything; no `noindex` |
-| Actions settings | All actions allowed; `GITHUB_TOKEN` is read-only by default |
+| Actions settings | Actions is enabled and runs: `unit-tests.yml` passed on `main` on 2026-11-30. All actions allowed; `GITHUB_TOKEN` is read-only by default |
 | `main` protection | Not available on this plan (GitHub refuses the request) |
 
-**To settle before this stage:**
-
-- **GitHub Actions can't run at present.** The last runs, on 25 October 2026, weren't started: "recent
-  account payments have failed or your spending limit needs to be increased". Someone who manages
-  `PentlandForge`'s billing must fix this, or check that a new month's free minutes have. Free includes
-  a limited number of minutes a month for private repositories, so see *Workflows* below.
-- **Three accounts can push, not two:** both people's, and `pforge-admin`. All are admins of the
-  repository. Confirm that `pforge-admin` is used only by those two people, with two-factor
-  authentication, or reduce its access.
-- **The organisation gives every member write access** to every repository by default, and doesn't
-  require two-factor authentication. A new member could therefore deploy to dev at once. Set the default
-  to *Read* or *None*, and require two-factor authentication.
-
-**Before this stage:** Stage 6 is deployed to dev. The points above are settled. The administrator is
-available for step 5. Everyone who can push to `Take-off` uses two-factor authentication. Claude has
+**Before this stage:** Stage 6 is deployed to dev. The administrator is available for step 5. Claude has
 read and write access to the SPA repository.
 
 **How it fits together**
@@ -1762,7 +1750,7 @@ read and write access to the SPA repository.
 | Part | Where | What it does |
 | --- | --- | --- |
 | Workflow | SPA repository, `.github/workflows/` | Checks every change; builds and deploys `main` |
-| `deploy-site` action | `take-off-backend`, `.github/actions/deploy-site/` | Runs `upload_site.py` on a build |
+| `deploy-site` action | `take-off-backend`, `.github/actions/deploy-site/` | Runs `upload_site.py` on a build; outputs the site's URL |
 | GitHub OIDC provider | AWS account, created by the administrator | Lets AWS trust GitHub's tokens, so **no AWS keys are stored in GitHub** |
 | `TakeoffSiteDeploy-dev` role | AWS account, created by the administrator | What the pipeline may do: update dev's site and nothing else |
 
@@ -1780,14 +1768,14 @@ environment.
 | Run by hand (`workflow_dispatch`) on `main` | `check`, then `deploy-dev`. Use it to rewrite `config.json` after a server-side deploy changes a setting in it |
 
 - **`check`** installs the exact locked packages (`npm ci`), then type-checks (`npm run check`), runs the
-  unit tests (`npm run test`) and builds (`npm run build`). The repository has no linter, and adding one
-  isn't part of this stage. It uploads `build/` as an artifact. It has no AWS access, because it runs
-  third-party package code.
+  unit tests (`npm run test`) and builds (`npm run build`). It uploads `build/` as an
+  artifact. It has no AWS access, because it runs third-party package code.
 - **`deploy-dev`** downloads that artifact, so what was tested is what is deployed. It installs no npm
   packages and runs no SPA code. It gets short-lived credentials for `TakeoffSiteDeploy-dev` with
   `aws-actions/configure-aws-credentials` (region `eu-west-2`), runs the `deploy-site` action, then
-  checks the live site (below). If `check` fails, nothing is deployed. It runs only when the ref is
-  `refs/heads/main`, so running the workflow by hand on another branch doesn't deploy.
+  a step in `deploy.yml` checks the live site (below), at the `site-url` that the action outputs.
+  If `check` fails, nothing is deployed. It runs only when the ref is `refs/heads/main`, so running the
+  workflow by hand on another branch doesn't deploy.
 - Only `deploy-dev` has `id-token: write`. Every other permission is `contents: read`.
 - **One run at a time on `main`.** A `concurrency` group covers the whole run, not just the deploy job,
   and doesn't cancel a run in progress, so two deploys can't overlap. Commits pushed together, or while
@@ -1840,7 +1828,8 @@ No test user, token or other credential is put in GitHub.
 
 - **Workflows:** a new `.github/workflows/deploy.yml`, as above.
   - `unit-tests.yml` is **deleted**: `check` does the same on pull requests and on `main`. It also ran on
-    every push to every branch, about 2 minutes each time (83 runs in October 2026).
+    every push to every branch, about 2 minutes each time (83 runs in October 2026), and Free includes a
+    limited number of minutes a month for private repositories.
   - `e2e-tests.yml` is **kept, switched off**, and isn't part of the pipeline. It can take up to an hour
     and uses the development server, not the built site. Run `npm run test:e2e` locally before merging.
 - **Build settings:**
@@ -1868,9 +1857,14 @@ No test user, token or other credential is put in GitHub.
   - `--ambient-credentials` uses the credentials in the environment instead of a profile (for GitHub
     Actions). It is refused for prod, which asks for a typed confirmation;
   - only the Site, Api and Auth stacks are read, by name, so the pipeline needs no permission to list
-    stacks.
-- `.github/actions/deploy-site/action.yml`: a composite action that installs uv and the locked
-  packages, and runs `upload_site.py <env> <build dir> --ambient-credentials` from its own commit.
+    stacks. CloudFormation returns an error for a stack that doesn't exist: the script gives its usual
+    "not deployed" message instead;
+  - after a successful upload, if `GITHUB_OUTPUT` is set, `site-url` (the Site stack's `SiteUrl`) is
+    written to that file.
+- `.github/actions/deploy-site/action.yml`: a composite action that installs uv, installs only the locked
+  main packages (`uv sync --locked --no-default-groups`, so no dev tools or Lambda packages), and runs
+  `upload_site.py <env> <build dir> --ambient-credentials` from its own commit with `uv run --no-sync`
+  (a plain `uv run` would install the other groups). Its output is `site-url`.
   `take-off-backend`'s Actions settings must allow access from the organisation's repositories. That
   works because both are private with the same owner, and it lets the workflows of every private
   repository in `PentlandForge` read `take-off-backend`.
@@ -1884,31 +1878,37 @@ No test user, token or other credential is put in GitHub.
     [Deploying](#deploying).
 - `infra/policies/TakeoffSiteDeploy-dev-trust.json`: the trust policy, kept for the administrator and
   the tests. It holds no secrets.
-- `tests/integration/test_site.py`: the test below.
+- `tests/integration/test_site.py`: the test below. The docstring, which says the checks pass with the
+  placeholder, is updated: the new test needs the SPA.
 
 **AWS resources:** the GitHub OIDC provider and the `TakeoffSiteDeploy-dev` role (by the
 administrator); the `Takeoff-site-deploy-dev` policy; a tag on the distribution.
 
 In this order:
 
-1. **Review the SPA repository.** Done on 2026-11-29 (above). Settle the points listed there, and agree
-   this stage, before any code is written. If `main` has changed much by then, check the table again.
+1. **Review the SPA repository.** Done on 2026-11-29 (above). Agree this stage before any code is
+   written. If `main` has changed much by then, check the table again.
 2. Record the remaining decisions in [`architecture/decisions.md`](architecture/decisions.md): GitHub's
    OIDC provider and role, created by the administrator (AD-17); and public SPA files handled outside
    the UK (AD-22; NF-6 already allows it). The pipeline itself is AD-36.
-3. Write the `take-off-backend` changes; `just check`.
+3. Write the `take-off-backend` changes; `just check`; commit and push, so that what is deployed is in
+   the history.
 4. `takeoff-admin`: `just deploy-access`. `takeoff-devops`: `just deploy dev` (tags the distribution).
-5. **Administrator:** create the OIDC provider and the `TakeoffSiteDeploy-dev` role with the trust
+5. Check `sub` again (above); if it has changed, update the trust policy file first.
+   **Administrator:** create the OIDC provider and the `TakeoffSiteDeploy-dev` role with the trust
    policy from step 3, and attach `Takeoff-site-deploy-dev` as its only policy. Maximum session
    1 hour.
-6. Commit and push `take-off-backend`. In its Settings → Actions → General → Access, allow repositories
-   in the organisation. (It allows none at present.)
+6. In `take-off-backend`'s Settings → Actions → General → Access, allow repositories in the
+   organisation. (It allows none at present.)
 7. In the SPA repository, on a branch: change the build settings, add `deploy.yml` and delete
    `unit-tests.yml`. The pull request runs `check` only.
 8. Agree with the other people who can push: changes to `main` go through a pull request with a passing
    `check`, with no force pushes.
-9. Merge. The push to `main` deploys the SPA to dev.
+9. Merge. The push to `main` deploys the SPA to dev. Ask the authors of open pull requests (8 on
+   2026-11-30) to merge `main` into their branches: until they do, each push to one still runs
+   `unit-tests.yml`.
 10. `just integration dev`, then the manual / sanity checks below.
+11. Update the status of this stage here and in `README.md`.
 
 From here on, don't run `just upload-site` for dev in routine work: the pipeline deploys the SPA. After
 a server-side deploy that changes a setting in `config.json`, run the workflow by hand. The placeholder
@@ -1918,16 +1918,18 @@ stays in the repository until the end of Stage 8, which uses it as a reference.
 
 - SPA: `check` runs its existing unit tests (Vitest).
 - Unit (`tests/unit/test_upload_site.py`): `--ambient-credentials` uses no profile and is refused for
-  prod; only the three stacks are read.
+  prod; only the three stacks are read; a stack that doesn't exist gives the "not deployed" message
+  before any upload; `site-url` is written only when `GITHUB_OUTPUT` is set.
 - Infra (`tests/infra/test_access.py`): `Takeoff-site-deploy-dev` allows exactly the actions above, on
   dev's resources only; every policy stays within IAM's size limit and the template within
   CloudFormation's; the trust policy file has exact `aud`, `sub`, `repository_id` and `ref` values and
   no wildcards; no name or ARN that `Takeoff-cf-exec` may manage matches `TakeoffSiteDeploy-dev`.
 - Infra (`tests/infra/test_site.py`): the distribution has the tag.
-- Pipeline, after each deploy: the site returns 200; `_app/version.json` has the deployed commit;
-  `config.json` is for dev and has `apiOrigin`.
+- Pipeline, after each deploy (a step in `deploy.yml`, using `site-url`): the site returns 200;
+  `_app/version.json` has the deployed commit; `config.json` is for dev and has `apiOrigin`.
 - Integration (`tests/integration/test_site.py`): the page's `_app/immutable/` files return 200 with
-  their own content type (not the fallback HTML) and a one-year cache.
+  their own content type (not the fallback HTML) and a one-year cache. This needs the SPA: it fails, with
+  a message that says so, if the page refers to no such files (for example, the placeholder).
 - Integration (`tests/integration/test_access.py`):
   - The deployed role's trust policy matches the file, and `Takeoff-site-deploy-dev` is its only policy.
   - The OIDC provider's only audience is `sts.amazonaws.com`.
@@ -1946,7 +1948,8 @@ stays in the repository until the end of Stage 8, which uses it as a reference.
   - the annotations report and the specification reader work;
   - download the marked-up PDF and the counts CSV;
   - close and reopen the browser: the project is still there;
-  - the browser offers to install the app, and it still loads with the network switched off.
+  - the browser offers to install the app. Load the site twice (the service worker doesn't save the page
+    itself on the first visit), then switch the network off: it still loads.
 - A change merged to `main` is live in dev with no manual step, and a page already open still works. A
   browser that has used the site shows the change after a reload (service worker, above).
 - A pull request runs `check` and doesn't deploy. A failing test stops a deploy.
@@ -2007,6 +2010,10 @@ repository):
   guard is for the user's benefit; the API is what protects data.
 - **Who is signed in:** name or email address from the ID token, for display only. Neither may be
   assumed to be there (AD-30).
+- **Service worker:** `src/service-worker.ts` doesn't handle requests for `/config.json` or
+  `/auth/callback` (whatever the query string): they go straight to the network, and are never read from
+  or written to its cache. At present it saves every successful same-origin `GET`, so old settings could
+  be used, and sign-in codes would be kept in the browser's cache.
 - **Local development:** `http://localhost:5173` is already allowed in dev, by CORS and by Cognito.
   `just site-config dev <file>` writes the settings to a git-ignored `static/config.json` in the SPA
   repository. `upload_site.py` ignores any `config.json` in a build.
@@ -2030,6 +2037,11 @@ In this order:
 
 1. **Review the SPA's code** and fill in the **[SPA]** items here: its routes, and any existing sign-in
    or data saving. Update this stage, and agree it, before any code is written.
+
+   **Decide what a signed-in user can do offline.** The SPA works offline after Stage 7. As written, this
+   stage ends that: `/config.json` is never cached, so without a network the SPA shows the error page, and
+   the route guard, token refresh and API calls need the network too. Either accept this, or change those
+   parts of this stage and add tests for offline use.
 2. Write the `take-off-backend` changes; `just check`; commit and push.
 3. In the SPA repository, on a branch: write the SPA changes and their tests, and try them locally with
    `just site-config dev <SPA repository>/static/config.json`.
@@ -2050,7 +2062,9 @@ In this order:
   - API client: the URL is `apiOrigin` plus the path; the access token, not the ID token, is sent, and
     never to another origin; each response in the table above;
   - route guard: signed out, signed in, and signed in without access; an ID token with no `email`;
-  - missing or incomplete `config.json` shows the error page.
+  - missing or incomplete `config.json` shows the error page;
+  - the service worker neither answers nor saves `/config.json` or `/auth/callback?code=…`, and still
+    handles the site's other files.
 - Unit (`tests/unit/test_upload_site.py`): `--config-only` writes the same `config.json` and uploads
   nothing.
 - Integration (`tests/integration/test_site.py`): `/auth/callback` returns the SPA page.
@@ -2063,6 +2077,8 @@ In this order:
   - An approved user reaches the app. In the browser's network panel, `GET /v1/projects` goes to
     `apiOrigin` and returns 200.
   - A user who isn't approved is shown that the account has no access, and can sign out.
+  - After sign-in and a reload, the browser's cache storage has no `/config.json` or `/auth/callback`
+    entry.
   - After sign-out, the tokens are gone from session storage, and *Back* shows no user's data.
   - Remove a signed-in tester with `just revoke-user`: their next API call shows no access. Approve them
     again.
