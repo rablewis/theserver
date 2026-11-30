@@ -30,9 +30,10 @@ As of 2026-11-29, Stages 0 to 6 of the [development plan](development-plan.md) a
 deployed to the **dev** environment: the API skeleton, site hosting (with a placeholder page), the data
 bucket, sign-in with email accounts, API authentication and authorisation.
 
-- **Deferred:** Google and Facebook sign-in (Stages 4a and 4b), to be done by Stage 16.
-- **Next:** Stage 7, which deploys the real SPA to dev with a pipeline.
-- **test and prod** are set up in Stage 16.
+- **Deferred:** Google and Facebook sign-in (Stages 4a and 4b), to be done by Stage 17.
+- **Next:** Stage 7, which deploys the real SPA to dev with a pipeline, then Stage 8, which adds sign-in
+  and API calls to it.
+- **test and prod** are set up in Stage 17.
 
 Each stage in the plan shows its own status. Questions that are still open are listed in
 [`high-level-requirements.md`](high-level-requirements.md#5-open-questions) and in the plan's

@@ -95,11 +95,11 @@ whole system, not just the processing Lambda, so the time is shared out:
 | --- | --- | --- |
 | S3 delivers the upload event and Lambda starts the run | 1–5 seconds | 15 seconds |
 | Cold start (container image with Python and Poppler); none if the Lambda is warm | 2–5 seconds | 10 seconds |
-| The run itself: the Lambda's **timeout** | Measured in Stages 11 and 12 | **90 seconds** |
+| The run itself: the Lambda's **timeout** | Measured in Stages 12 and 13 | **90 seconds** |
 | Margin | | 5 seconds |
 | **Total** | | **120 seconds** |
 
-The estimates are confirmed or corrected in Stage 12 of
+The estimates are confirmed or corrected in Stage 13 of
 [`../development-plan.md`](../development-plan.md). The cold start allowance is Lambda's limit for
 starting a function: a start that takes longer is tried again inside the 90 seconds.
 
@@ -112,7 +112,7 @@ starting a function: a start that takes longer is tried again inside the 90 seco
 - **Late events:** AWS gives no maximum for event delivery. It is usually seconds, but "can sometimes
   take a minute or longer", and an event also waits if the Lambda is throttled. If delivery takes more
   than its allowance, a long run can miss the 2 minutes. No Lambda timeout can prevent that, so the
-  total time is logged, with an alarm (Stage 15).
+  total time is logged, with an alarm (Stage 16).
 - **Web app:** polls `GET /v1/projects/{id}` (e.g. every 3 seconds) until the status is
   `ready` or `failed`. If neither arrives within about 3 minutes, it stops polling and tells
   the user generation failed.
