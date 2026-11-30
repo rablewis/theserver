@@ -1742,7 +1742,7 @@ already enforces (decided on 2026-11-30).
 | Actions settings | Actions is enabled and runs: `unit-tests.yml` passed on `main` on 2026-11-30. All actions allowed; `GITHUB_TOKEN` is read-only by default |
 | `main` protection | Not available on this plan (GitHub refuses the request) |
 
-**Before this stage:** Stage 6 is deployed to dev. The administrator is available for step 5. Claude has
+**Before this stage:** Stage 6 is deployed to dev. The administrator is available for step 4. Claude has
 read and write access to the SPA repository.
 
 **How it fits together**
@@ -1800,7 +1800,7 @@ environment.
   - `aud`: `sts.amazonaws.com`;
   - `sub`: `repo:PentlandForge@314939196/Take-off@1158733288:ref:refs/heads/main`. This is GitHub's newer
     format, with the owner's and repository's IDs. GitHub's API gives the part before `:ref:`
-    (`actions/oidc/customization/sub`). A setting can change it, so check it again before step 5. AWS
+    (`actions/oidc/customization/sub`). A setting can change it, so check it again before step 4. AWS
     requires a `sub` condition;
   - `repository_id`: `1158733288`, the repository's numeric ID, which doesn't change if it is renamed and
     can't be reused;
@@ -1888,27 +1888,23 @@ In this order:
 
 1. **Review the SPA repository.** Done on 2026-11-29 (above). Agree this stage before any code is
    written. If `main` has changed much by then, check the table again.
-2. Record the remaining decisions in [`architecture/decisions.md`](architecture/decisions.md): GitHub's
-   OIDC provider and role, created by the administrator (AD-17); and public SPA files handled outside
-   the UK (AD-22; NF-6 already allows it). The pipeline itself is AD-36.
-3. Write the `take-off-backend` changes; `just check`; commit and push, so that what is deployed is in
+2. Write the `take-off-backend` changes; `just check`; commit and push, so that what is deployed is in
    the history.
-4. `takeoff-admin`: `just deploy-access`. `takeoff-devops`: `just deploy dev` (tags the distribution).
-5. Check `sub` again (above); if it has changed, update the trust policy file first.
+3. `takeoff-admin`: `just deploy-access`. `takeoff-devops`: `just deploy dev` (tags the distribution).
+4. Check `sub` again (above); if it has changed, update the trust policy file first.
    **Administrator:** create the OIDC provider and the `TakeoffSiteDeploy-dev` role with the trust
-   policy from step 3, and attach `Takeoff-site-deploy-dev` as its only policy. Maximum session
+   policy from step 2, and attach `Takeoff-site-deploy-dev` as its only policy. Maximum session
    1 hour.
-6. In `take-off-backend`'s Settings → Actions → General → Access, allow repositories in the
+5. In `take-off-backend`'s Settings → Actions → General → Access, allow repositories in the
    organisation. (It allows none at present.)
-7. In the SPA repository, on a branch: change the build settings, add `deploy.yml` and delete
+6. In the SPA repository, on a branch: change the build settings, add `deploy.yml` and delete
    `unit-tests.yml`. The pull request runs `check` only.
-8. Agree with the other people who can push: changes to `main` go through a pull request with a passing
+7. Agree with the other people who can push: changes to `main` go through a pull request with a passing
    `check`, with no force pushes.
-9. Merge. The push to `main` deploys the SPA to dev. Ask the authors of open pull requests (8 on
+8. Merge. The push to `main` deploys the SPA to dev. Ask the authors of open pull requests (8 on
    2026-11-30) to merge `main` into their branches: until they do, each push to one still runs
    `unit-tests.yml`.
-10. `just integration dev`, then the manual / sanity checks below.
-11. Update the status of this stage here and in `README.md`.
+9. `just integration dev`, then the manual / sanity checks below.
 
 From here on, don't run `just upload-site` for dev in routine work: the pipeline deploys the SPA. After
 a server-side deploy that changes a setting in `config.json`, run the workflow by hand. The placeholder
