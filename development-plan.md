@@ -1695,6 +1695,11 @@ In this order:
 
 ## Stage 7: SPA deployment pipeline
 
+**Status: deployed to dev (2026-11-30); the manual / sanity checks remain.** All the steps below are done,
+apart from those checks. `take-off-backend` commit `579a5dd`; `Take-off` commit `2d49e6f` (pull request
+296), the pipeline's first deploy. Of the checks, these are confirmed: the merge went live in dev with no
+manual step, the pull request ran `check` and didn't deploy, and GitHub has no AWS keys in its secrets.
+
 **Goal:** HR-1 and HR-2 for the real SPA. The real Take-off SPA replaces the placeholder in dev's site
 bucket, behind CloudFront. A CI/CD pipeline in **GitHub Actions** tests and builds it, and deploys it to
 dev on **every commit to `main`**, with no manual step.
