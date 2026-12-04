@@ -6,7 +6,7 @@ done. It implements [`high-level-requirements.md`](high-level-requirements.md) a
 decisions in [`architecture/decisions.md`](architecture/decisions.md).
 
 Each stage is deployed to **dev** and its tests pass there before the next stage starts, except
-Stages 4a and 4b (Google and Facebook sign-in), which are deferred and must be done by Stage 18.
+Stages 4.1 and 4.2 (Google and Facebook sign-in), which are deferred and must be done by Stage 18.
 The **test** and **prod** environments are set up in Stage 18 (AD-14: all three live in one
 AWS account).
 
@@ -789,13 +789,13 @@ AD-31. Sign-in has three providers, each set up, deployed and tested on its own:
 | Stage | Provider | Requirement | Set-up outside AWS |
 | --- | --- | --- | --- |
 | 4 | Cognito, with the user's email address and a password | AU-4 | None |
-| 4a | Google | AU-2 | Google Cloud project and OAuth client |
-| 4b | Facebook | AU-3 | Meta app and test app |
+| 4.1 | Google | AU-2 | Google Cloud project and OAuth client |
+| 4.2 | Facebook | AU-3 | Meta app and test app |
 
-Stages 4a and 4b update the User Pool and the SPA app client in place. They don't replace them,
+Stages 4.1 and 4.2 update the User Pool and the SPA app client in place. They don't replace them,
 so users created in Stage 4 are kept.
 
-Stages 4, 4a and 4b create the sign-in service only: the API stays unauthenticated until
+Stages 4, 4.1 and 4.2 create the sign-in service only: the API stays unauthenticated until
 Stage 5, and AU-1 (nothing but the sign-in page without signing in) is enforced by the SPA. The
 placeholder page gets a minimal sign-in and sign-out so the browser checks below can be done
 before the real SPA can sign users in (Stage 8).
@@ -846,8 +846,8 @@ The same set-up applies to test and prod (Stage 18); Stage 19 changes the sender
   - **Identity providers:** Cognito only in this stage. `PROVIDERS` in
     `infra/takeoff_infra/idp_secrets.py` (and its copy `IDP_PROVIDERS` in
     `scripts/dev/deploy.py`) lists the external providers that are switched on, in every
-    environment: `()` in this stage, `("google",)` from Stage 4a and `("google", "facebook")`
-    from Stage 4b. The stack creates only the providers listed, and `deploy.py` needs stored
+    environment: `()` in this stage, `("google",)` from Stage 4.1 and `("google", "facebook")`
+    from Stage 4.2. The stack creates only the providers listed, and `deploy.py` needs stored
     secrets only for those, so with none listed it deploys without any.
   - **SPA app client**: no secret; the authorization-code grant with PKCE only; scopes
     `openid email profile`; identity providers Cognito plus those in `PROVIDERS`; no account
@@ -879,8 +879,8 @@ The same set-up applies to test and prod (Stage 18); Stage 19 changes the sender
       shows any refusal);
     - `secretsmanager:GetSecretValue` and `secretsmanager:DescribeSecret` on
       `arn:aws:secretsmanager:eu-west-2:303770518256:secret:takeoff/*`, so CloudFormation can
-      resolve the identity providers' secret references (used from Stage 4a; granted here so
-      that Stages 4a and 4b need no `just deploy-access`).
+      resolve the identity providers' secret references (used from Stage 4.1; granted here so
+      that Stages 4.1 and 4.2 need no `just deploy-access`).
   - `Takeoff-boundary`: unchanged (no Lambda or role uses Cognito or Secrets Manager).
   - `Takeoff-devops-scripts`, limited to `eu-west-2`, above the region deny:
     - for the test-user fixture and the integration tests, on
@@ -893,7 +893,7 @@ The same set-up applies to test and prod (Stage 18); Stage 19 changes the sender
       sign in as or delete prod users, or list them (their email addresses and names are
       personal data). Pool ARNs contain a random ID, so they can't be told apart by name.
       Stage 18's smoke tests show the deny works on the real prod pool;
-    - for `set_idp_secrets.py` (Stage 4a), on `arn:aws:secretsmanager:eu-west-2:303770518256:secret:takeoff/*`:
+    - for `set_idp_secrets.py` (Stage 4.1), on `arn:aws:secretsmanager:eu-west-2:303770518256:secret:takeoff/*`:
       `secretsmanager:CreateSecret`, `secretsmanager:PutSecretValue` and
       `secretsmanager:DescribeSecret`. Not `GetSecretValue`: `takeoff-devops` can write the
       secrets but not read them back.
@@ -1027,7 +1027,7 @@ In this order:
 
 ---
 
-## Stage 4a: Google sign-in
+## Stage 4.1: Google sign-in
 
 **Status: deferred (2026-11-29)** until after Stage 5 or later; no later stage's code depends on it.
 The Google provider, `set_idp_secrets.py` and their tests were written with
@@ -1160,7 +1160,7 @@ In this order:
 
 ---
 
-## Stage 4b: Facebook sign-in
+## Stage 4.2: Facebook sign-in
 
 **Status: deferred (2026-11-29)** until after Stage 5 or later; no later stage's code depends on it.
 The Facebook provider and its tests were written with Stage 4, with the
@@ -1209,7 +1209,7 @@ differ. Use these values:
 - `infra/takeoff_infra/stacks/auth.py`: the **Facebook provider** requests
   `public_profile,email` and maps `email` and `name` (AD-30; Facebook sends no
   `email_verified`). Its app ID and secret are versioned references to `takeoff/<env>/facebook`,
-  as for Google in Stage 4a. The SPA client lists it, and is created after it. A Facebook user
+  as for Google in Stage 4.1. The SPA client lists it, and is created after it. A Facebook user
   without an email address can still sign in, and the SPA must cope with tokens that have no
   `email` claim (tell the front-end team). No Graph API version is set yet: choose a currently
   supported one, set it with `api_version`, and review it when Meta announces its end date.
@@ -1240,7 +1240,7 @@ In this order:
 - Unit (`tests/unit/test_deploy.py`): `deploy.py` refuses to deploy an environment unless both
   Google and Facebook have an entry in `infra/idp_secret_versions.json`.
 - Integration (`tests/integration/test_auth.py`),
-  `test_facebook_sign_in_redirects_to_facebook`: as the Google test in Stage 4a, with
+  `test_facebook_sign_in_redirects_to_facebook`: as the Google test in Stage 4.1, with
   `identity_provider=Facebook`, redirects to `www.facebook.com`.
 
 **Manual / sanity checks**
@@ -1269,7 +1269,7 @@ automated tests and manual / sanity checks pass.
 **Goal:** every API route requires a valid access token from this environment's User Pool, and the
 caller's identity comes only from that token (AP-3, AD-33).
 
-**Before this stage:** Stage 4 is deployed. Stages 4a and 4b aren't needed. `Takeoff-cf-exec` already
+**Before this stage:** Stage 4 is deployed. Stages 4.1 and 4.2 aren't needed. `Takeoff-cf-exec` already
 allows what the authorizer needs, so there is no `just deploy-access`. Tell the front-end team that
 the SPA sends its **access token** as the bearer token (AD-33), and that `apiUrl` in `config.json` is
 renamed and loses its trailing slash (below).
@@ -1402,7 +1402,7 @@ so anyone can still sign up and sign in.
 
 This comes before Stage 9, so that no route that reads or writes user data exists without it.
 
-**Before this stage:** Stage 5 is deployed to dev. Stages 4a and 4b aren't needed. `takeoff-admin` is
+**Before this stage:** Stage 5 is deployed to dev. Stages 4.1 and 4.2 aren't needed. `takeoff-admin` is
 available for step 2. The administrator has nothing to do for dev; their own permissions on prod's
 table (below) are needed by Stage 18. Tell the front-end team what a refused user sees (below): the
 403 and 503 responses, and that neither may send the user back to sign-in.
@@ -1684,7 +1684,7 @@ In this order:
 **Manual / sanity checks**
 
 - In a browser, an approved email account is shown as authorised. (Google and Facebook are checked
-  in Stages 4a and 4b, whichever is done later.)
+  in Stages 4.1 and 4.2, whichever is done later.)
 - Someone who isn't approved can sign in, is shown as not authorised, and can sign out.
 - Approve an address that has never signed up, then sign up with it: it is authorised at first
   sign-in.
@@ -1717,7 +1717,7 @@ prod is decided for Stage 18 (DN-27). The server side is still deployed with `ju
   everyone who isn't authorised, so no data on the server is exposed. `noindex` keeps the site out of
   search engines.
 - The placeholder's sign-in isn't on the site. For a browser check that needs it (for example in Stages
-  4a and 4b), run `just upload-site dev site_placeholder`, then run the workflow by hand to put the SPA
+  4.1 and 4.2), run `just upload-site dev site_placeholder`, then run the workflow by hand to put the SPA
   back. A commit to `main` also puts it back. Use a private window: a browser that has opened the SPA
   keeps showing it from its service worker's cache.
 
@@ -1970,7 +1970,7 @@ access token (Stage 5) and handles users who aren't authorised (Stage 6).
 Stages 9 to 18 can then be tried in the real SPA as their API routes are added.
 
 **Before this stage:** Stage 7 is done, so merging to the SPA's `main` deploys it to dev. No
-administrator, `just deploy-access` or `just deploy` is needed. Stages 4a and 4b aren't needed: managed
+administrator, `just deploy-access` or `just deploy` is needed. Stages 4.1 and 4.2 aren't needed: managed
 login shows the Google and Facebook buttons once they are switched on.
 
 The manual checks need two email accounts in dev's User Pool: one approved with `just allow-user dev
@@ -2050,7 +2050,7 @@ sign-out and API call are moved into TypeScript modules (names and folders follo
   which `.gitignore` gets a new entry for. `upload_site.py` ignores any `config.json` in a build.
   `vite.config.ts` sets `server.strictPort: true`, so the development server fails rather than moving
   to another port, where Cognito and CORS would refuse sign-in.
-- **`deploy.yml`:** the `deploy-site` pin is updated to the `take-off-backend` commit from step 2, so
+- **`deploy.yml`:** the `deploy-site` pin is updated to the `take-off-backend` commit from step 1, so
   the pipeline writes the smaller `config.json`. The *Check the live site* step also checks that
   `spaClientId` and `loginDomain` in the live `config.json` are non-empty strings, since without them
   the SPA shows its error page.
@@ -2074,21 +2074,19 @@ Merge these changes as **one pull request**, so that dev never has only part of 
 - `site_placeholder/` and what refers to it in `README.md` are deleted at the end of the stage, once
   the checks pass, so that it can't be uploaded over the SPA by mistake. From then on, the browser
   checks in earlier stages that use the placeholder (for example its sign-in, in Stages 4 to 7, and
-  in the deferred Stages 4a and 4b) no longer work as written.
+  in the deferred Stages 4.1 and 4.2) no longer work as written.
 
 **AWS resources:** none.
 
 In this order:
 
-1. **Agree this stage** before any code is written. If the SPA's `main` has changed much since
-   2026-12-03, check the table above again.
-2. Write the `take-off-backend` changes; `just check`; commit and push.
-3. In the SPA repository, on a branch: write the SPA changes and their tests, and try them locally with
+1. Write the `take-off-backend` changes; `just check`; commit and push.
+2. In the SPA repository, on a branch: write the SPA changes and their tests, and try them locally with
    `just site-config dev <SPA repository>/static/config.json`.
-4. Open a pull request, which runs `check`. Merge it when `check` passes. The push to `main` deploys the
+3. Open a pull request, which runs `check`. Merge it when `check` passes. The push to `main` deploys the
    SPA to dev.
-5. `just integration dev`, then the manual / sanity checks below.
-6. Delete `site_placeholder/`.
+4. `just integration dev`, then the manual / sanity checks below.
+5. Delete `site_placeholder/`.
 
 **Automated tests**
 
@@ -2666,7 +2664,7 @@ affecting each other (AD-14).
 
 - Every stack from Stages 1–17 deployed as `Takeoff-test-*` and `Takeoff-prod-*`, using
   `scripts/dev/deploy.py` (prod asks for confirmation).
-- Google and Facebook set-up for test and prod, following Stages 4a and 4b with each
+- Google and Facebook set-up for test and prod, following Stages 4.1 and 4.2 with each
   environment's own domain prefix (`pf-takeoff-test`, `pf-takeoff-prod`) and the AD-29 split:
   test gets an OAuth client in `Take-off non-prod` and its own Facebook test app; prod gets the
   `Take-off` Google project (*In production*) and the `Take-off` Facebook app (Live). Store the
