@@ -1963,6 +1963,10 @@ stays in the repository until the end of Stage 8, which uses it as a reference.
 
 ## Stage 8: SPA sign-in and API integration
 
+**Status: partially complete (2026-12-04).** Deployed to dev (`take-off-backend` commit `9e63f16`;
+`Take-off` commit `ab4e1a8`, pull request 297). Still to do: the manual / sanity checks (step 4), and
+deleting `site_placeholder/` (step 5).
+
 **Goal:** AU-1, AU-5, AP-1, AP-3 and AZ-1 in the real SPA. The SPA uses the authentication services and
 API already deployed: users sign in and out with Cognito (Stage 4), and the SPA calls the API with their
 access token (Stage 5) and handles users who aren't authorised (Stage 6).
@@ -2111,10 +2115,9 @@ In this order:
   - with `--config-only`, a missing Site stack is no error;
   - `build_dir` is refused with `--config-only` and required without it;
   - `config.json` has exactly `environment`, `apiOrigin`, `spaClientId` and `loginDomain`;
-  - a missing `UserPoolId` output no longer stops an upload (it is dropped from the missing-output
-    test).
-- Integration (`tests/integration/test_site.py`): `/auth/callback` returns the SPA page; the live
-  `config.json` has no `userPoolId` or `region` (the checks of their values are removed).
+  - `UserPoolId` is dropped from the missing-output test.
+- Integration (`tests/integration/test_site.py`): `/auth/callback` returns the SPA page; the checks of
+  `userPoolId` and `region` in the live `config.json` are removed.
 
 **Manual / sanity checks**
 
