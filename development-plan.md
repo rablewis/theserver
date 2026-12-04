@@ -1963,36 +1963,6 @@ stays in the repository until the end of Stage 8, which uses it as a reference.
 
 ## Stage 8: SPA sign-in and API integration
 
-> **Decision needed before this stage starts: what a signed-in user can do offline.**
->
-> Since Stage 7, the SPA works offline: its service worker keeps every file of the site, and everything
-> the user does is saved in the browser. **As designed, this stage ends that.** Before the SPA shows the
-> app, it now needs four things, and each needs the network:
->
-> 1. **The settings.** `/config.json` is loaded first, and without it the SPA shows the error page. The
->    service worker never stores it, and it is uploaded with `no-cache`, so offline the request fails.
->    This alone stops every offline start: a reload, a new tab or the installed app.
-> 2. **Tokens.** They are kept in `sessionStorage`, which a new tab or a restarted browser doesn't
->    have. Signing in again needs Cognito's login pages.
-> 3. **The route guard.** It lets the user in only after `GET /v1/projects` returns 200. Offline it gets
->    no response, and shows a connection error.
-> 4. **Token refresh.** Access tokens last an hour, and refreshing needs Cognito's token endpoint. When
->    a refresh fails, the user is sent to sign in. So a user who loses the network in a tab that is
->    already open can work on for up to an hour, then is taken out of the app, although their work
->    needs no server.
->
-> **The choice:**
->
-> - **Accept it:** the SPA needs the network from this stage on. Then remove the offline check from
->   the list of existing features to check (Stage 7's list).
-> - **Keep offline use:** change all four. Points 1, 3 and 4 can be changed: store the settings, trust
->   the last answer from the guard, and keep the user in the app when a refresh fails for lack of
->   network. Point 2 is the hard one. Opening the app offline in a new tab or browser needs either
->   tokens kept somewhere longer-lasting than `sessionStorage`, which this stage rules out, or use
->   without signing in, which goes against AU-1. Either way, add tests for offline use.
->
-> Record the decision here, and in `architecture/decisions.md`, in step 1.
-
 **Goal:** AU-1, AU-5, AP-1, AP-3 and AZ-1 in the real SPA. The SPA uses the authentication services and
 API already deployed: users sign in and out with Cognito (Stage 4), and the SPA calls the API with their
 access token (Stage 5) and handles users who aren't authorised (Stage 6).
@@ -2002,6 +1972,10 @@ Stages 9 to 18 can then be tried in the real SPA as their API routes are added.
 **Before this stage:** Stage 7 is done, so merging to the SPA's `main` deploys it to dev. No
 administrator, `just deploy-access` or `just deploy` is needed. Stages 4a and 4b aren't needed: managed
 login shows the Google and Facebook buttons once they are switched on.
+
+**Working offline is not possible from this stage until Stage 20 (AD-38).** Since Stage 7 the SPA
+has worked offline, but from this stage it needs the network to start and to stay signed in. This is
+accepted; Stage 20 explains why and brings offline use back.
 
 **The SPA repository** (checked again on 2026-12-03, at `main` commit `2d49e6f`; Stage 7 has the full
 review):
@@ -2095,8 +2069,6 @@ In this order:
 
 1. **Agree this stage** before any code is written. If the SPA's `main` has changed much since
    2026-12-03, check the table above again.
-
-   **Decide what a signed-in user can do offline** (the decision at the start of this stage).
 2. Write the `take-off-backend` changes; `just check`; commit and push.
 3. In the SPA repository, on a branch: write the SPA changes and their tests, and try them locally with
    `just site-config dev <SPA repository>/static/config.json`.
@@ -2146,7 +2118,8 @@ In this order:
   - Remove a signed-in tester with `just revoke-user`: their next API call shows no access. Approve them
     again.
   - Leave the app open for more than an hour, then use it: it refreshes and the call succeeds.
-- The SPA's existing features still work for a signed-in user (the list in Stage 7's checks).
+- The SPA's existing features still work for a signed-in user (the list in Stage 7's checks, apart
+  from working offline, which waits for Stage 20).
 
 ---
 
@@ -2327,7 +2300,8 @@ In this order:
   sees it after signing in, and the developer tools show none of the old keys or databases.
 - Two tabs, signed in as A and B (sign in as A in one tab, then in a second tab sign out and sign in as
   B; the first tab keeps A's tokens): each shows only its own user's work.
-- The SPA's existing features still work for a signed-in user (the list in Stage 7's checks).
+- The SPA's existing features still work for a signed-in user (the list in Stage 7's checks, apart
+  from working offline, which waits for Stage 20).
 
 ---
 
@@ -2887,6 +2861,37 @@ How each host is served:
 - A sign-up or password-reset email arrives from `no-reply@<domain>`, and its headers show DKIM,
   SPF and DMARC passing.
 - An SSL Labs test of the SPA and sign-in hosts grades A or better.
+
+---
+
+## Stage 20: Enable SPA offline use
+
+**Goal:** a user can go on working in the SPA without a network connection.
+
+**Starting point.** Until Stage 8 the SPA worked offline: its service worker keeps every file of the
+site, and everything the user does is saved in the browser. Stage 8 ended that (AD-38). Before the SPA
+shows the app, it needs four things, and each needs the network:
+
+1. **The settings.** `/config.json` is loaded first, and without it the SPA shows the error page. The
+   service worker never stores it, and it is uploaded with `no-cache`, so offline the request fails.
+   This alone stops every offline start: a reload, a new tab or the installed app.
+2. **Tokens.** They are kept in `sessionStorage`, which a new tab or a restarted browser doesn't
+   have. Signing in again needs Cognito's login pages.
+3. **The route guard.** It lets the user in only after `GET /v1/projects` returns 200. Offline it gets
+   no response, and shows a connection error.
+4. **Token refresh.** Access tokens last an hour, and refreshing needs Cognito's token endpoint. When
+   a refresh fails, the user is sent to sign in. So a user who loses the network in a tab that is
+   already open can work on for up to an hour, then is taken out of the app, although their work
+   needs no server.
+
+**What this stage does:**
+
+- The `sub` of the last user to sign in is stored in browser storage.
+- While offline, the user can work on the projects saved in browser storage by the last user
+  to sign in.
+- When the network connection comes back, the user is given the option to sign in.
+
+Detailed steps are still to be written.
 
 ---
 ## Decisions still needed
