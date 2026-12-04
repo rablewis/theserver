@@ -1973,6 +1973,9 @@ Stages 9 to 18 can then be tried in the real SPA as their API routes are added.
 administrator, `just deploy-access` or `just deploy` is needed. Stages 4a and 4b aren't needed: managed
 login shows the Google and Facebook buttons once they are switched on.
 
+The manual checks need two email accounts in dev's User Pool: one approved with `just allow-user dev
+<email>`, and one that isn't approved. Each tester signs in in their own browser profile.
+
 **Working offline is not possible from this stage until Stage 20 (AD-38).** Since Stage 7 the SPA
 has worked offline, but from this stage it needs the network to start and to stay signed in. This is
 accepted; Stage 20 explains why and brings offline use back.
@@ -2039,29 +2042,39 @@ sign-out and API call are moved into TypeScript modules (names and folders follo
   or written to its cache. At present it saves every successful same-origin `GET`, so old settings could
   be used, and sign-in codes would be kept in the browser's cache. It also leaves `/config.json` out of
   the files it saves when it is installed: `files` from `$service-worker` lists everything in
-  `static/`, which includes a local `static/config.json`.
+  `static/`, which includes a local `static/config.json`. Both rules (which requests it handles, and
+  which files it saves when installed) are plain functions in their own module, which doesn't import
+  `$service-worker`, so unit tests call them directly. `src/service-worker.ts` only calls them.
 - **Local development:** `http://localhost:5173` is already allowed in dev, by CORS and by Cognito.
   `just site-config dev <file>` writes the settings to `static/config.json` in the SPA repository,
   which `.gitignore` gets a new entry for. `upload_site.py` ignores any `config.json` in a build.
   `vite.config.ts` sets `server.strictPort: true`, so the development server fails rather than moving
   to another port, where Cognito and CORS would refuse sign-in.
 - **`deploy.yml`:** the `deploy-site` pin is updated to the `take-off-backend` commit from step 2, so
-  the pipeline writes the smaller `config.json`.
+  the pipeline writes the smaller `config.json`. The *Check the live site* step also checks that
+  `spaClientId` and `loginDomain` in the live `config.json` are non-empty strings, since without them
+  the SPA shows its error page.
 
 Merge these changes as **one pull request**, so that dev never has only part of them.
 
 **Python files** (in `take-off-backend`)
 
 - `scripts/dev/upload_site.py`:
-  - `--config-only <file>` writes `config.json` to a file and uploads nothing;
+  - `--config-only <file>` writes `config.json` to a file and uploads nothing. `build_dir` becomes
+    optional: it is required without `--config-only`, and not allowed with it. The settings come from
+    the stack outputs, so it still needs AWS credentials (`just login`). It reads only the Api and Auth
+    stacks' outputs, so a missing Site stack doesn't stop it, and it doesn't write the site URL output;
   - `config.json` no longer has `userPoolId` or `region` (added in Stage 4). The SPA doesn't use them:
     its sign-in needs only `loginDomain` and `spaClientId`, and it doesn't check tokens itself. It keeps
     `environment`, `apiOrigin`, `spaClientId` and `loginDomain`. A missing `UserPoolId` output no
     longer stops an upload. Any of them can be added back when the SPA needs it.
-- `justfile`: `just site-config <env> <file>`.
+- `justfile`: `just site-config <env> <file>`, which runs `upload_site.py <env> --config-only <file>`.
+  Run `just login` first.
 - `tests/unit/test_upload_site.py` and `tests/integration/test_site.py`: the tests below.
 - `site_placeholder/` and what refers to it in `README.md` are deleted at the end of the stage, once
-  the checks pass, so that it can't be uploaded over the SPA by mistake.
+  the checks pass, so that it can't be uploaded over the SPA by mistake. From then on, the browser
+  checks in earlier stages that use the placeholder (for example its sign-in, in Stages 4 to 7, and
+  in the deferred Stages 4a and 4b) no longer work as written.
 
 **AWS resources:** none.
 
@@ -2092,12 +2105,16 @@ In this order:
   - route guard: signed out, signed in, and signed in without access; an ID token with no `email`;
   - a missing or incomplete `config.json`, or a reply that isn't JSON (the site's fallback page), shows
     the error page;
-  - the service worker neither answers nor saves `/config.json` or `/auth/callback?code=…`, doesn't save
-    `/config.json` when it is installed even if `static/` has one, and still handles the site's other
-    files.
-- Unit (`tests/unit/test_upload_site.py`): `--config-only` writes the same `config.json` and uploads
-  nothing; `config.json` has exactly `environment`, `apiOrigin`, `spaClientId` and `loginDomain`; a
-  missing `UserPoolId` output no longer stops an upload (it is dropped from the missing-output test).
+  - the service worker's rules, called directly: it neither answers nor saves `/config.json` or
+    `/auth/callback?code=…`, doesn't save `/config.json` when it is installed even if `static/` has
+    one, and still handles the site's other files.
+- Unit (`tests/unit/test_upload_site.py`):
+  - `--config-only` writes the same `config.json`, uploads nothing and writes no site URL output;
+  - with `--config-only`, a missing Site stack is no error;
+  - `build_dir` is refused with `--config-only` and required without it;
+  - `config.json` has exactly `environment`, `apiOrigin`, `spaClientId` and `loginDomain`;
+  - a missing `UserPoolId` output no longer stops an upload (it is dropped from the missing-output
+    test).
 - Integration (`tests/integration/test_site.py`): `/auth/callback` returns the SPA page; the live
   `config.json` has no `userPoolId` or `region` (the checks of their values are removed).
 
