@@ -26,13 +26,13 @@ requirements, architecture decisions and designs for everything Take-off needs i
 
 ## Status
 
-As of 2026-12-03, Stages 0 to 7 of the [development plan](development-plan.md) are complete and
+As of 2026-12-08, Stages 0 to 8 of the [development plan](development-plan.md) are complete and
 deployed to the **dev** environment: the API skeleton, site hosting, the data bucket, sign-in with email
-accounts, API authentication and authorisation, and a pipeline that deploys the real SPA to dev.
+accounts, API authentication and authorisation, a pipeline that deploys the real SPA to dev, and sign-in
+and API calls in the SPA.
 
 - **Deferred:** Google and Facebook sign-in (Stages 4.1 and 4.2), to be done by Stage 18.
-- **Next:** finish Stage 8, which adds sign-in and API calls to the SPA, then Stage 8.1, which lets only
-  approved users download the SPA (AD-39).
+- **Next:** Stage 8.1, which lets only approved users download the SPA (AD-39).
 - **test and prod** are set up in Stage 18.
 
 Each stage in the plan shows its own status. Questions that are still open are listed in

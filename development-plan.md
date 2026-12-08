@@ -1964,9 +1964,9 @@ stays in the repository until the end of Stage 8, which uses it as a reference.
 
 ## Stage 8: SPA sign-in and API integration
 
-**Status: partially complete (2026-12-04).** Deployed to dev (`take-off-backend` commit `9e63f16`;
-`Take-off` commit `ab4e1a8`, pull request 297). Still to do: the manual / sanity checks (step 4), and
-deleting `site_placeholder/` (step 5).
+**Status: complete (2026-12-08).** Deployed to dev (`take-off-backend` commit `9e63f16`;
+`Take-off` commit `ab4e1a8`, pull request 297); all the Stage 8 automated tests and manual / sanity
+checks pass. `site_placeholder/` was deleted in `take-off-backend` commit `79e283d`.
 
 **Goal:** AU-1, AU-5, AP-1, AP-3 and AZ-1 in the real SPA. The SPA uses the authentication services and
 API already deployed: users sign in and out with Cognito (Stage 4), and the SPA calls the API with their
