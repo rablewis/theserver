@@ -16,8 +16,11 @@ constraint affects which third-party software licences are acceptable.
 
 - **HR-1** The Take-off SPA (static HTML, JS, CSS and assets) is hosted in AWS and served
   over HTTPS.
-- **HR-2** Client-side routes resolve to the SPA entry point (SPA fallback), so that
-  deep links and page refreshes work.
+- **HR-2** Each of the SPA's routes can be opened directly, so that deep links and page refreshes
+  work. A visitor who can't yet download the SPA (HR-3) is sent to sign in first, and then returned to
+  the route they asked for.
+- **HR-3** Only signed-in, **approved** users (AZ-1, AZ-2) can download the SPA's files. Anyone else
+  gets only a small public sign-in page. Removing a user (AZ-4) stops their downloads within an hour. (AD-39 in [`architecture/decisions.md`](architecture/decisions.md).)
 
 ### Authentication
 
@@ -93,8 +96,9 @@ constraint affects which third-party software licences are acceptable.
   - the registration of the two domains.
 
   **Exceptions, created by a command** rather than by the CDK app: the CDK bootstrap resources
-  (`just bootstrap`, run by the administrator), and the Google and Facebook client secrets in Secrets
-  Manager (`just set-idp-secrets`), because secret values must not be in code.
+  (`just bootstrap`, run by the administrator), the Google and Facebook client secrets in Secrets
+  Manager (`just set-idp-secrets`), and the private key that signs the site's cookies
+  (`just set-site-key`, AD-39), because secret values must not be in code.
 
   The contents of `TakeoffAppPlatform` and of the pipeline roles' trust policies are kept as files in
   `take-off-backend`. (AD-17 in [`architecture/decisions.md`](architecture/decisions.md).)
@@ -115,23 +119,26 @@ constraint affects which third-party software licences are acceptable.
   replicated outside the UK.
 
   **Access through AWS edge locations outside the UK is allowed** (allowed, not required):
-  - **CloudFront** serves the SPA and caches its public files at edge locations;
+  - **CloudFront** serves the SPA and caches its files at edge locations. They are the app's code and
+    public settings, never user data. Apart from the sign-in page and the settings, they are served only
+    to approved users (HR-3);
   - the **Cognito custom sign-in domain** runs through CloudFront, so sign-in traffic passes
     through edge locations, encrypted with TLS.
 
   **Global services that hold only configuration are allowed:** IAM, Route 53, AWS
-  Budgets, CloudFront distribution settings, and the ACM certificates that CloudFront and
+  Budgets, CloudFront distribution settings (including the public key that checks the site's signed
+  cookies), and the ACM certificates that CloudFront and
   Cognito custom domains must have in `us-east-1`.
 
   **GitHub Actions runners outside the UK are allowed** for the SPA's pipeline (AD-36), which tests,
-  builds and deploys the SPA. They handle only source code, the SPA's public files and the public
+  builds and deploys the SPA. They handle only source code, the SPA's built files and the public
   settings in `config.json`, never user data. The only credentials they use are GitHub's own tokens and
   short-lived AWS credentials that can only update the SPA's site; no AWS keys, test users or users'
   tokens are put in GitHub. No part of Take-off is served from the runners.
 
   **No code of the running service runs in the cloud outside `eu-west-2`:** no CloudFront Functions and
-  no Lambda@Edge. User data (accounts, projects, PDFs, images, JSON files, logs) is never stored outside
-  `eu-west-2`. (AD-22 in [`architecture/decisions.md`](architecture/decisions.md).)
+  no Lambda@Edge; CloudFront checks the site's signed cookies itself. User data (accounts, projects, PDFs, images, JSON files, logs) is never stored outside
+  `eu-west-2`. (AD-22 and AD-39 in [`architecture/decisions.md`](architecture/decisions.md).)
 
 ## 4. Expected usage
 

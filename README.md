@@ -31,7 +31,8 @@ deployed to the **dev** environment: the API skeleton, site hosting, the data bu
 accounts, API authentication and authorisation, and a pipeline that deploys the real SPA to dev.
 
 - **Deferred:** Google and Facebook sign-in (Stages 4.1 and 4.2), to be done by Stage 18.
-- **Next:** Stage 8, which adds sign-in and API calls to the SPA.
+- **Next:** finish Stage 8, which adds sign-in and API calls to the SPA, then Stage 8.1, which lets only
+  approved users download the SPA (AD-39).
 - **test and prod** are set up in Stage 18.
 
 Each stage in the plan shows its own status. Questions that are still open are listed in

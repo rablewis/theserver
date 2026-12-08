@@ -46,6 +46,7 @@ infra/
   access_app.py                   # CDK app for the account-wide Takeoff-access stack (takeoff-admin only)
   domain_app.py                   # CDK app for the account-wide Takeoff-domain stack in us-east-1 (takeoff-admin only, Stage 19)
   cdk.json
+  site_keys/                      # <env>.pem: public keys for the site's signed cookies (Stage 8.1)
   takeoff_infra/
     config.py                     # per-environment settings
     access.py                     # IAM managed policies only: Takeoff-cf-exec, Takeoff-boundary, takeoff-devops's policies
@@ -2141,6 +2142,264 @@ In this order:
 
 ---
 
+## Stage 8.1: Only approved users can download the SPA
+
+**Status: not started.**
+
+**Goal:** HR-3 (AD-39). Only a signed-in, approved user can download the SPA's files. Anyone else gets
+only a small public sign-in page. Until now the whole SPA is public: anyone who knows the URL downloads
+it, and signs in only afterwards.
+
+**Before this stage:** Stage 8 is complete, including its manual checks and the deletion of
+`site_placeholder/`. `takeoff-admin` is available for `just deploy-access`. The administrator has
+nothing to do. Claude has read and write access to the SPA repository.
+
+**What changes for visitors**
+
+| Visitor | Before | After |
+| --- | --- | --- |
+| Not signed in | Downloads the SPA, which sends them to sign in | Gets only the sign-in page, which sends them to sign in |
+| Signed in, not approved | Downloads the SPA, which shows that the account has no access | The sign-in page shows that the account has no access, with *Sign out*. The SPA is never downloaded |
+| Signed in and approved | Downloads the SPA | Downloads the SPA |
+
+**How it works**
+
+- **The distribution.**
+
+  | Paths | Signed cookies needed |
+  | --- | --- |
+  | `/signin` and `/signin/*` (one behaviour, pattern `/signin*`): the sign-in page and its files | No |
+  | `/config.json`, `/robots.txt`, `/_app/version.json` | No |
+  | Everything else (the default behaviour): `/`, `index.html`, the route pages, `_app/*`, `service-worker.js` | Yes |
+
+  The default behaviour has a trusted key group with one public key. CloudFront refuses a request
+  without valid cookies with 403 itself, before anything is read from S3. `_app/version.json` stays
+  public so the pipeline can check which commit is live; it holds only the commit ID.
+- **Error responses.** Today 403 and 404 serve `/index.html` with status 200 (deep links), which would
+  now give the SPA's page to anyone. Instead, both serve **`/signin` with status 403**, with a zero TTL.
+  The status stays 403 so that the service worker, which saves every successful `GET`, never saves the
+  sign-in page under the name of an app file whose cookies had expired.
+- **Deep links.** A missing key now leads to the sign-in page, so each app route needs its own
+  object. The SPA prerenders its routes (`table.html` for `/table`, and so on), and `upload_site.py`
+  also uploads each top-level `<name>.html` other than `index.html` as the key `<name>`, as
+  `text/html` with `no-cache`. `/`, `/table`, `/annotation` and `/specification` then work as deep
+  links. **A future route with a parameter in its path** (for example a project ID) can't be uploaded
+  this way: give it a query string instead, or revisit this when one is added.
+- **The sign-in page** is small and built separately from the app: `signin.html`, with its files under
+  `signin/`. It refers only to `/signin/…` (absolute paths) and `/config.json`, because it is also
+  served at other paths as the error page. It reuses the Stage 8 sign-in modules (`src/lib/auth/`), and
+  takes over the app's sign-in:
+  1. It loads `/config.json`, and shows the error page if it is missing or incomplete (as in Stage 8).
+  2. The **return path** is the `return` query parameter if there is one, otherwise the path the page
+     was served at. Only a path on this site is accepted (as in Stage 8).
+  3. If the tab has no tokens, it starts sign-in (PKCE and `state`, as in Stage 8). Cognito's
+     callback URL becomes **`<site origin>/signin`** (it was `/auth/callback`).
+  4. On `/signin?code=…` it checks `state`, exchanges the code, removes it from the address bar, and
+     keeps the tokens in `sessionStorage`, as in Stage 8.
+  5. It calls `POST /v1/site-cookies` with the access token:
+
+     | Response | What the page does |
+     | --- | --- |
+     | 200 | Sets the cookies (below), then `location.replace(<return path>)` |
+     | 403, code `access_denied` | Shows that the account has no access, with *Sign out* (AZ-1) |
+     | 401 | Refreshes once and retries, then signs in again |
+     | 429, 503, other errors, no response | As Stage 8's API client |
+
+  6. **Loop guard.** If it is reached at the same return path again within a minute of setting the
+     cookies, that path isn't a page of the app: it shows "page not found", with a link to `/`. When it
+     sets the cookies, it keeps the return path and the time in `sessionStorage`, so the guard never
+     needs to read the cookies.
+- **`POST /v1/site-cookies`** (the API Lambda). The JWT authorizer and the Stage 6 authorisation
+  middleware run first, so only an authorised `sub` reaches it. It builds a CloudFront custom policy
+  for `https://<site host>/*` with `DateLessThan` one hour ahead, signs it with the private key (RSA
+  with SHA-1, which CloudFront requires), and returns, with `Cache-Control: no-store`:
+
+  ```json
+  {"cookies": {"CloudFront-Policy": "…", "CloudFront-Signature": "…", "CloudFront-Key-Pair-Id": "…"},
+   "expires": 1765200000}
+  ```
+
+  It logs the `sub`, never the cookie values. The site host comes from the Api stack's `site_origin`,
+  already passed in for CORS. The key pair ID is the public key's ID, from the Site stack.
+- **The cookies** are set by the page with `document.cookie`: `Secure; SameSite=Lax; Path=/`, with
+  `Max-Age` up to `expires` and no `Domain` (host-only). They can't be `HttpOnly`: the API is on its own
+  origin, so it can't set a cookie for the site (AD-39). `Lax`, not `Strict`, so that a deep link
+  opened from an email or another site still sends them. They aren't Cognito tokens, which stay in
+  `sessionStorage` only, as Stage 8 requires.
+- **Renewal.** The app calls `POST /v1/site-cookies` after every token refresh. Stage 8 refreshes
+  shortly before the hour, so the cookies don't expire while the app is in use, and every renewal
+  checks the users table again. If a file the app loads later is refused (for example a route's code,
+  after the computer has been asleep), the app renews the cookies and reloads once.
+- **A removed user** (`revoke-user`): the API refuses their next request at once (Stage 6). Their
+  cookies work until they expire, within an hour, and renewing them gets 403. The app then shows that
+  the account has no access, deletes its service worker's caches and unregisters it. Copies already
+  downloaded elsewhere can't be recalled.
+- **Sign-out** deletes the three cookies (`Max-Age=0`), then does what Stage 8 does. Cognito's sign-out
+  URL stays `<site origin>/`, which now serves the sign-in page.
+- **A new tab** shares the cookies but not the tokens. On a deep link it gets the app, whose route
+  guard finds no tokens and sends it to `/signin?return=<path>`, instead of starting sign-in itself.
+  Cognito usually completes sign-in without asking again, as in Stage 8.
+- **Service worker.** It doesn't handle `/signin` or `/signin/*` requests (they go to the network and
+  are never cached; this replaces the Stage 8 rule for `/auth/callback`), and doesn't save them when it
+  is installed. Its own script, `service-worker.js`, needs the cookies. When they have expired, the
+  browser's update check fails and the installed worker keeps running until a later check succeeds.
+- **The signing key** is RSA 2048, one per environment. `just set-site-key <env>` makes it: the private
+  key goes to Secrets Manager as `takeoff/<env>/site-cookie-key`, and the public key to
+  `infra/site_keys/<env>.pem`, which is committed (it isn't secret). The private key is never written
+  to disk or printed. The API Lambda reads it once per cold start. **Rotation** isn't built in this
+  stage: add the new public key to the key group, deploy, put the new private key in the secret, and
+  remove the old public key an hour later.
+- **Local development.** `npm run dev` has no CloudFront, so the cookies aren't needed there. The
+  sign-in page still asks for them, which checks approval. `http://localhost:5173/signin` replaces
+  `/auth/callback` in dev's callback URLs (from `cors_origins`, as now).
+
+**Residency (NF-6, AD-22).** No code runs at the edge: CloudFront checks the cookies itself. The key
+and the Lambda that signs with it are in `eu-west-2`. CloudFront still caches the SPA's files at edge
+locations.
+
+**What this doesn't do.** An approved user can still save the files they download. The API is still
+what protects data. Tesseract.js's code and language data still come from `cdn.jsdelivr.net`.
+
+**SPA changes** (in the SPA repository)
+
+- **The sign-in page** (`src/signin/` or similar, following the repository): as above, built as a second
+  Vite entry by the same `npm run build`, into `build/signin.html` and `build/signin/`. It imports the
+  Stage 8 sign-in modules, not the app.
+- `src/routes/+layout.ts`: `export const prerender = true`, with `ssr = false` as now, so the build
+  has a page for each route. `fallback: 'index.html'` stays, for `npm run preview`.
+- The `/auth/callback` route is removed. The route guard sends a tab without tokens to
+  `/signin?return=<path>`.
+- Sign-in modules: renew the cookies after every token refresh; when renewal gets 403, show that the
+  account has no access, delete the service worker's caches and unregister it; renew and reload once
+  when a file is refused; delete the cookies at sign-out.
+- `src/lib/service-worker-rules.ts`: the `/signin` rules above, replacing the `/auth/callback` rule.
+- `deploy.yml`: the `deploy-site` pin is updated. *Check the live site* checks that `/signin` returns
+  200 and HTML, that `/` without cookies returns 403, and, as now, `_app/version.json` and
+  `config.json`.
+
+**Python files** (in `take-off-backend`)
+
+- `infra/takeoff_infra/stacks/site.py`:
+  - a CloudFront public key from `infra/site_keys/<env>.pem` (synth stops with a message saying to run
+    `just set-site-key <env>` if the file is missing), and a key group holding it;
+  - the public behaviours (`PUBLIC_PATHS`, as in the table above), with the same S3 origin and no
+    key group;
+  - the default behaviour's trusted key group, and the new error responses;
+  - output `SiteKeyPairId`; the module's docstring.
+- `infra/takeoff_infra/environment.py`: the Api stack gets the key pair ID from the Site stack.
+- `infra/takeoff_infra/stacks/api.py`: the API Lambda gets `SITE_ORIGIN`, `SITE_KEY_PAIR_ID` and
+  `SITE_COOKIE_KEY_SECRET`, and `secretsmanager:GetSecretValue` on this environment's key secret only.
+- `infra/takeoff_infra/stacks/auth.py`: `CALLBACK_PATH` becomes `/signin`. In step 3 the SPA client
+  has both callback URLs, so the deployed SPA keeps working; step 6 removes `/auth/callback`.
+- `lambdas/api/cloudfront_cookies.py`: builds and signs the policy, and encodes it the way CloudFront
+  expects (Base64 with `+`, `=` and `/` replaced by `-`, `_` and `~`). Uses `cryptography`.
+- `lambdas/api/site_cookies.py`: the `POST /v1/site-cookies` route, included in `lambdas/api/handler.py`.
+  If the key can't be read, it returns 503 with the code `service_unavailable`.
+- `pyproject.toml`: `cryptography` in the `lambda` dependency group (AD-23; it publishes Linux arm64
+  wheels).
+- `scripts/ops/set_site_key.py` and `just set-site-key <env>`: makes the key pair as above. It stops if
+  the secret already exists, unless `--replace` (which ends every cookie already issued once deployed).
+  Account check and prod confirmation as in `set_idp_secrets.py`.
+- `scripts/dev/upload_site.py`: uploads the route objects; the sign-in page's hashed files under
+  `signin/assets/` get the long cache, and old ones are kept, as for `_app/immutable/`.
+- `infra/takeoff_infra/access.py`: `Takeoff-boundary` gets `secretsmanager:GetSecretValue` on
+  `secret:takeoff/*/site-cookie-key-*`, in `eu-west-2`. `Takeoff-cf-exec` already allows `cloudfront:*`,
+  and `Takeoff-devops-scripts` already allows creating and writing secrets under `takeoff/*`.
+- `README.md` (in `take-off-backend`): the signing key, `set_site_key.py` and its recipe.
+- `tests/resource_coverage.py`: the public key and key group map to the signed-cookie test in
+  `tests/integration/test_site.py`.
+
+**AWS resources:** a CloudFront public key and key group; the distribution's new behaviours and error
+responses; the `takeoff/dev/site-cookie-key` secret; the API Lambda's new permission.
+
+In this order:
+
+1. **Spike, on a branch.** Deploy a scratch copy of the Site stack in dev with a key group on the
+   default behaviour and the error responses above, and a signed cookie made by hand. Confirm that:
+   without cookies, `/` and an `_app/` file return 403 with the `/signin` page; the error page is
+   served from the public behaviour; with cookies, `/` and a route object (key `table`) return the page;
+   and a missing key with cookies returns 403 with the `/signin` page. Destroy the scratch stack. Change
+   this stage if any of this is wrong, before writing code.
+2. Write the `take-off-backend` changes, with the default behaviour still public (the key group exists
+   but isn't on it yet), and both callback URLs; `just check`; commit and push.
+3. `takeoff-devops`: `just set-site-key dev`; commit `infra/site_keys/dev.pem`. `takeoff-admin`:
+   `just deploy-access`. `takeoff-devops`: `just deploy dev`. The site is still public, and the SPA
+   still works.
+4. In the SPA repository, on a branch: the SPA changes and their tests. Open a pull request, which
+   runs `check`, and merge it when it passes. The push to `main` deploys the sign-in page and the route
+   objects.
+5. Check in a browser that sign-in through `/signin` works and `POST /v1/site-cookies` returns 200.
+6. `take-off-backend`: put the key group on the default behaviour, switch to the new error responses,
+   and remove `/auth/callback` from the callback URLs; `just check`; commit and push;
+   `just deploy dev`. The site is now closed to everyone without cookies.
+7. `just integration dev`, then the manual / sanity checks below.
+
+**Automated tests**
+
+- SPA unit tests (Vitest, run by `check`):
+  - the sign-in page: each response in the table above; the return path is the `return` parameter or
+    the page's own path, and can't lead to another site; the loop guard, which uses the path and time
+    kept in `sessionStorage`, not the cookies; it never loads anything under `_app/`;
+  - the cookies are set with exactly `Secure; SameSite=Lax; Path=/` and the right `Max-Age`, with no
+    `Domain`, and deleted at sign-out;
+  - renewal after each refresh; a 403 on renewal shows no access, deletes the caches and unregisters
+    the worker; a refused file renews and reloads once, not more;
+  - the route guard sends a tab without tokens to `/signin?return=<path>`;
+  - the service worker's rules: `/signin` and `/signin/*` are neither answered nor saved.
+- Infra (`tests/infra/test_site.py`): the default behaviour has the key group; the public behaviours
+  are exactly those in the table, with no key group; 403 and 404 serve `/signin` with 403 and a zero
+  TTL; the public key comes from the environment's `.pem` file; no behaviour has CloudFront Functions or
+  Lambda@Edge.
+- Infra (`tests/infra/test_api.py`): the API Lambda has the three settings and may read only its own
+  environment's key secret.
+- Infra (`tests/infra/test_auth.py`): the SPA client's callback URLs end in `/signin` only.
+- Infra (`tests/infra/test_access.py`): the new boundary statement, limited to `eu-west-2`.
+- Unit (`tests/unit/test_cloudfront_cookies.py`): the policy names exactly `https://<site host>/*` and
+  an expiry one hour ahead; the encoding; the signature verifies with the public key; the key is read
+  once per cold start.
+- Unit (`tests/unit/test_api_handler.py`): an unauthorised caller gets 403 and `access_denied` from
+  `POST /v1/site-cookies`, and no cookie is made; an unreadable key gives 503; the response has
+  `no-store`; the logs have no cookie values.
+- Unit (`tests/unit/test_set_site_key.py`, with moto): the secret and the `.pem` file are written; the
+  private key isn't on disk or in the output; an existing secret stops it without `--replace`; prod
+  needs the typed confirmation.
+- Unit (`tests/unit/test_upload_site.py`): route objects are uploaded as `text/html` with `no-cache`;
+  `index.html` gets no route object; `signin/assets/` files get the long cache and old ones are kept.
+- Integration (`tests/integration/test_site.py`), replacing the Stage 2, 7 and 8 checks that load the
+  SPA without cookies:
+  - without cookies: `/`, `/table`, `/index.html`, an `_app/immutable/` file and `service-worker.js`
+    return 403 with the sign-in page, never the SPA; `/signin` returns 200; `/config.json` and
+    `/_app/version.json` return 200;
+  - `test_user` gets cookies from `POST /v1/site-cookies`, expiring in about an hour. With them, `/`
+    and `/table` return the SPA's page, an `_app/immutable/` file returns 200 with its own content
+    type and a one-year cache, and a path that isn't a page returns 403 with the sign-in page;
+  - a changed `CloudFront-Policy` (another resource, or a later expiry) with the same signature gets
+    403;
+  - `unlisted_test_user` gets 403 and `access_denied`, and no cookies.
+- Integration (`tests/integration/test_access.py`): in the policy simulator, the API Lambda's role may
+  read dev's key secret, and is refused test's and prod's.
+
+**Manual / sanity checks**
+
+- In a private window, signed out: the dev site and a deep link show sign-in, and the browser's network
+  panel shows no `_app/` request before sign-in.
+- An approved user signs in and reaches the deep link they asked for. The three cookies are there,
+  with the attributes above.
+- A user who isn't approved signs in, is shown that the account has no access, makes no `_app/`
+  request, and can sign out.
+- Leave the app open for more than an hour: the cookies are renewed with the tokens, and moving
+  between pages works.
+- Remove a signed-in tester with `just revoke-user`: their next API call shows no access. Within an hour
+  renewal is refused, after which the service worker is unregistered and its caches are empty. Approve
+  them again.
+- Sign out: the cookies are gone, and `/` shows sign-in.
+- A new tab opened on a deep link while signed in elsewhere goes through sign-in, usually without
+  asking again, and reaches that page.
+- The SPA's existing features still work for a signed-in user (the list in Stage 7's checks, apart
+  from working offline, which waits for Stage 20).
+
+---
+
 ## Stage 9: Projects
 
 **Goal:** DA-3, DA-5, DA-2, AD-6.
@@ -2627,8 +2886,8 @@ affecting each other (AD-14).
 
 **Python files**
 
-- `tests/smoke/test_prod_smoke.py`: non-destructive checks only: site and deep link return
-  200; the API returns 401 without a token; the managed login page and JWKS respond; all
+- `tests/smoke/test_prod_smoke.py`: non-destructive checks only: `/signin` returns 200, and the
+  site and a deep link return 403 with the sign-in page without cookies (Stage 8.1); the API returns 401 without a token; the managed login page and JWKS respond; all
   alarms are not in `ALARM`; and `takeoff-devops` is refused `ListUsers` and
   `AdminCreateUser` on the real prod User Pool (the Stage 4 deny on pools tagged
   `takeoff:env=prod`; both calls are refused, so nothing is read or changed).
@@ -2672,6 +2931,8 @@ affecting each other (AD-14).
   test gets an OAuth client in `Take-off non-prod` and its own Facebook test app; prod gets the
   `Take-off` Google project (*In production*) and the `Take-off` Facebook app (Live). Store the
   values with `just set-idp-secrets <env> <provider>`, commit the version IDs, then deploy.
+- The site's signing key for test and prod (Stage 8.1): `just set-site-key <env>` before each
+  environment's first deploy (prod with its typed confirmation), and commit `infra/site_keys/<env>.pem`.
 - No SES yet: until Stage 19, prod uses Cognito's default email sender, which has a low daily
   limit. Don't open prod to users before Stage 19 is done.
 
@@ -2901,6 +3162,10 @@ shows the app, it needs four things, and each needs the network:
    a refresh fails, the user is sent to sign in. So a user who loses the network in a tab that is
    already open can work on for up to an hour, then is taken out of the app, although their work
    needs no server.
+
+From Stage 8.1 the site's files also need signed cookies (AD-39), which last an hour and need the
+network to renew. Offline, the app's files can come only from the service worker's cache, so this
+stage must keep them there and must not depend on the cookies.
 
 **What this stage does:**
 

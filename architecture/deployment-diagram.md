@@ -16,7 +16,8 @@ flowchart LR
     end
 
     subgraph aws["AWS"]
-        cf["CloudFront<br/>(HTTPS, SPA fallback)"]
+        cf["CloudFront<br/>(HTTPS, signed cookies)"]
+        siteKey["Secrets Manager<br/>(site cookie signing key)"]
         siteBucket["S3 bucket<br/>(SPA build output, private)"]
         cognito["Cognito User Pool<br/>(managed login, email accounts)"]
         signIn["Sign-in Lambda<br/>(Python)"]
@@ -37,7 +38,7 @@ flowchart LR
         deployRole["TakeoffSiteDeploy-dev role<br/>(GitHub OIDC provider)"]
     end
 
-    user -- "HTTPS: load app" --> cf
+    user -- "HTTPS: sign-in page (public),<br/>app (signed cookies)" --> cf
     cf -- "Origin Access Control" --> siteBucket
     user -- "sign in (OAuth 2.0 code + PKCE)" --> cognito
     cognito -- "federated sign-in" --> idps
@@ -50,6 +51,8 @@ flowchart LR
     lambda -- "is the caller's sub<br/>authorised?" --> usersTable
     lambda -- "read / write under<br/>caller's sub only" --> dataBucket
     lambda -. "issue presigned<br/>upload / download URLs" .-> user
+    lambda -. "issue site cookies<br/>(authorised subs only)" .-> user
+    lambda -- "read signing key" --> siteKey
     user -- "PDF upload / SVG download<br/>(presigned URLs)" --> dataBucket
     dataBucket -- "PDF uploaded event" --> proc
     proc -- "write SVGs<br/>and status.json" --> dataBucket
@@ -77,13 +80,14 @@ flowchart LR
 
 | Element | Responsibility |
 | --- | --- |
-| CloudFront | Serves the SPA over HTTPS. Maps unknown paths to `index.html` so client-side routes work. |
+| CloudFront | Serves the SPA over HTTPS. Serves the sign-in page, `config.json`, `robots.txt` and `_app/version.json` to anyone, and everything else only with valid signed cookies (AD-39). Each app route is its own object, so deep links work. A request it refuses, or for a path that doesn't exist, gets the sign-in page with status 403. Runs no code at the edge. |
+| Secrets Manager (site cookie key) | The private key the API Lambda signs the site's cookies with (`takeoff/<env>/site-cookie-key`). The matching public key is in CloudFront's key group. |
 | S3 site bucket | Holds the SvelteKit `adapter-static` build. Private; readable only by CloudFront. |
 | Cognito User Pool | Stores email accounts, federates to Google and Facebook, and issues ID and access tokens to the SPA. |
-| Sign-in Lambda (Python) | Runs each time Cognito issues a user's tokens. Records the user's email address and `sub`, and authorises the `sub` if the address is approved. Catches its own errors so that sign-in continues; Cognito fails the sign-in only if it crashes or takes more than 4 seconds. |
+| Sign-in Lambda (Python) | Runs each time Cognito issues a user's tokens. Records the user's email address and `sub`, and authorises the `sub` if the address is approved. Catches its own errors so that sign-in continues. Cognito fails the sign-in only if the Lambda crashes, hits its own 4-second timeout, or takes more than Cognito's limit of 5 seconds. |
 | DynamoDB users table | Approved email addresses, the map between addresses and `sub`s, and the authorised `sub`s. Layout in [`data-design.md`](data-design.md). |
 | API Gateway HTTP API | Public API endpoint. Its JWT authorizer rejects requests without a valid Cognito token (except an OPTIONS request, which does not require authentication). |
-| API Lambda (Python) | Manages projects and JSON data, and issues presigned URLs for PDF uploads and image downloads. Takes the user's identity from the verified `sub` claim, and refuses users whose `sub` isn't authorised in the users table. |
+| API Lambda (Python) | Manages projects and JSON data, issues presigned URLs for PDF uploads and image downloads, and issues the site's signed cookies, which last an hour (AD-39). Takes the user's identity from the verified `sub` claim, and refuses users whose `sub` isn't authorised in the users table. |
 | S3 data bucket | Private, encrypted, versioned storage. Each user's objects live under `users/{sub}/`. Layout in [`data-design.md`](data-design.md). |
 | Processing Lambda (Python) | Triggered when a PDF is uploaded. Generates SVG images and records the PDF's processing status in a `status.json` beside them. Invoked with no automatic retries. |
 | SQS queue | On-failure destination for the processing Lambda. Receives a record of each run that crashed or timed out. |
@@ -92,7 +96,7 @@ flowchart LR
 | ECR | Holds the processing Lambda's container image (Python and Poppler). |
 | CloudWatch alarms | Watch the API's 5xx rate, Lambda errors and throttles, the sign-in Lambda's logged errors and duration, how long processing takes, and messages in the dead-letter queue. |
 | SNS alarm topic | Sends alarms by email. |
-| GitHub Actions | The SPA repository's pipeline. Tests and builds the SPA, and deploys it to dev only (AD-36). Its runners are outside AWS and the UK, and handle only the SPA's public files and settings. |
+| GitHub Actions | The SPA repository's pipeline. Tests and builds the SPA, and deploys it to dev only (AD-36). Its runners are outside AWS and the UK, and handle only the SPA's built files and public settings. |
 | GitHub OIDC provider and `TakeoffSiteDeploy-dev` role | Give the pipeline short-lived credentials, so GitHub stores no AWS keys. The role can only update dev's site: read stack outputs, upload and delete site files, and invalidate CloudFront. Created by the administrator (AD-17). |
 | Route 53 | Hosted zones for the prod domain and the separate non-production domain (test). Points the SPA host to CloudFront and the sign-in host to Cognito. Also holds the `CAA`, certificate validation and email records. dev uses the AWS default domains. |
 | ACM certificates | TLS certificates for the custom SPA and sign-in hosts (test and prod). In `us-east-1`, as CloudFront and Cognito require; they hold configuration only (AD-22). |

@@ -218,6 +218,7 @@ Every route needs a valid access token (401 otherwise) and an authorised user (4
 
 | Method and path | Purpose |
 | --- | --- |
+| `POST /v1/site-cookies` | Get CloudFront signed cookies that let the caller download the SPA for an hour (AD-39, Stage 8.1). |
 | `GET /v1/projects` | List projects (from `projects.json`). |
 | `POST /v1/projects` | Create a project with a name. |
 | `GET /v1/projects/{id}` | Project details: the files in its folder and their processing status. |
