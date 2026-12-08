@@ -2145,7 +2145,23 @@ In this order:
 
 ## Stage 8.1: CloudFront signed-cookie spike
 
-**Status: not started.**
+**Status: complete (2026-12-08).** The scratch app was on the `take-off-backend` branch
+`spike/signed-cookies` (`spike/`), never committed. Its helper, `spike/spike.py`, made the key and the
+cookies with Python's `cryptography` instead of `openssl`, uploaded the test files with boto3 instead
+of `aws s3 cp`, and ran every check below, plus one for an expired cookie. The stack and its bucket
+have been destroyed, and the branch, the scratch files and the key deleted.
+
+**Results (2026-12-08): all 10 checks pass**, so CloudFront behaves as AD-39 assumes and Stages 8.2
+and 8.3 need no change:
+
+- without cookies, `/` and an `_app/` file get 403 with the `/signin` page, so the error responses
+  apply to CloudFront's own 403, and the error page is fetched through the public `/signin*`
+  behaviour;
+- `/signin` gets 200 without cookies;
+- with the cookie, `/`, the route object `table` and the `_app/` file are served;
+- with the cookie, a missing key gets 403 with the `/signin` page;
+- a policy for another resource, or with a later expiry, sent with the original signature gets 403,
+  and so does an expired cookie.
 
 **Goal:** confirm that CloudFront behaves as AD-39 assumes, before any code for it is written. Stages
 8.2 and 8.3 depend on these results.
