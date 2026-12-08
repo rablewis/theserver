@@ -32,7 +32,9 @@ accounts, API authentication and authorisation, a pipeline that deploys the real
 and API calls in the SPA.
 
 - **Deferred:** Google and Facebook sign-in (Stages 4.1 and 4.2), to be done by Stage 18.
-- **Next:** Stage 8.1, which lets only approved users download the SPA (AD-39).
+- **Next:** Stages 8.1 to 8.3, which let only approved users download the SPA (AD-39): 8.1 is a spike
+  that checks how CloudFront behaves, 8.2 adds a sign-in page and the signed cookies, and 8.3 closes the
+  site to everyone without them.
 - **test and prod** are set up in Stage 18.
 
 Each stage in the plan shows its own status. Questions that are still open are listed in

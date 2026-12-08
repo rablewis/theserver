@@ -40,8 +40,43 @@ One DynamoDB table per environment, `takeoff-<env>-users`, with string keys `pk`
   no address has no records.
 - The API can read only `AUTH#` records, which contain no email address.
 - An authorised record is written only in a transaction that checks the address is still approved,
-  and removal deletes the approval **before** the authorised records. The order of every step is in
-  Stage 6 of [`../development-plan.md`](../development-plan.md).
+  and removal deletes the approval **before** the authorised records.
+
+### Order of writes
+
+The order of the steps is what makes them safe when they overlap.
+
+- **Sign-in** (and every token refresh), by the sign-in Lambda:
+  1. If the user's address has changed, or they no longer have one that counts, one transaction
+     deletes their old map records and their authorised record.
+  2. One transaction writes both map records, if they aren't already there.
+  3. It then reads the approved record. If there is one, a transaction writes the authorised record
+     **on condition that** the approved record and the map records still exist. If there isn't, a
+     transaction deletes any authorised record on condition that the address is still not approved.
+
+  Nothing is written when nothing has changed.
+- **Approve an address** (`allow-user`): write the approved record, **then** query the `sub`s mapped
+  to the address and authorise each with the same conditional transaction. If there are none yet, the
+  user is authorised at first sign-in.
+- **Remove an address** (`revoke-user`): delete the approved record, **then** query the `sub`s mapped
+  to the address and delete each authorised record on condition that the `sub` is still mapped to that
+  address. Every step runs even if the address isn't approved, so it can be run again after a failure.
+  The map records are kept. The removal is complete when the script finishes.
+- **API request:** read `AUTH#<sub>`. No record means 403.
+
+**Transaction conflicts.** A transaction can be cancelled because a condition failed, or because
+another write to the same record was in progress (the cancellation reason `TransactionConflict`; a
+single write gets `TransactionConflictException`). They must be told apart:
+
+- A failed condition is an answer: the approval or the map has changed, so there is nothing to write.
+- A conflict is not: if any cancellation reason is a conflict, the transaction is tried again.
+  Removal never reports success, or leaves a `sub` out, because of a conflict.
+- Any other cancellation reason is an error.
+
+**Removal takes effect at once.** The API keeps nothing between requests, so the first request after
+removal finishes is refused, even with a valid token. Removal doesn't delete the user's Cognito user
+or their data: if they are approved again, they see the same data as before. A changed address takes
+effect when Cognito next issues tokens, so within about an hour for someone using the app.
 
 ## Project list (`projects.json`)
 
@@ -218,7 +253,7 @@ Every route needs a valid access token (401 otherwise) and an authorised user (4
 
 | Method and path | Purpose |
 | --- | --- |
-| `POST /v1/site-cookies` | Get CloudFront signed cookies that let the caller download the SPA for an hour (AD-39, Stage 8.1). |
+| `POST /v1/site-cookies` | Get CloudFront signed cookies that let the caller download the SPA for an hour (AD-39, Stage 8.2). |
 | `GET /v1/projects` | List projects (from `projects.json`). |
 | `POST /v1/projects` | Create a project with a name. |
 | `GET /v1/projects/{id}` | Project details: the files in its folder and their processing status. |
