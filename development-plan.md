@@ -2496,7 +2496,9 @@ In this order:
 
 ## Stage 8.3: Only approved users can download the SPA
 
-**Status: not started.**
+**Status: complete (2026-12-09).** Deployed to dev (`take-off-backend` commit `e4ce265`; the SPA's
+pull requests #299, the renewal and sign-out changes, and #301, the `deploy.yml` change).
+`just integration dev` passes, and so do the manual / sanity checks.
 
 **Goal:** HR-3 (AD-39). Only a signed-in, approved user can download the SPA's files. Anyone else gets
 only the small public sign-in page. Until now the whole SPA is public: anyone who knows the URL
@@ -2525,7 +2527,7 @@ administrator has nothing to do. Claude has read and write access to the SPA rep
   zero TTL. The status stays 403 so that the service worker, which saves every successful `GET`, never
   saves the sign-in page under the name of an app file whose cookies had expired. Deep links work
   through the route objects of Stage 8.2.
-- **Renewal.** The app renews the cookies on a timer, a few minutes before `expires`, and when the tab
+- **Renewal.** The app renews the cookies on a timer, 5 minutes before `expires`, and when the tab
   becomes visible again after that time has passed (timers don't run while the computer is asleep).
   Stage 8 refreshes the tokens only when an API call needs one, so renewal can't wait for a refresh:
   it gets an access token (refreshed first if it expires soon, as in Stage 8), then calls
@@ -2543,11 +2545,12 @@ administrator has nothing to do. Claude has read and write access to the SPA rep
   shows the error page instead of reloading again.
 - **A removed user** (`revoke-user`): the API refuses their next request at once (Stage 6). Their
   cookies work until they expire, within an hour, and renewing them gets 403. The app then shows that
-  the account has no access, deletes its service worker's caches and unregisters it. Copies already
-  downloaded elsewhere can't be recalled.
-- **Sign-out** deletes the three cookies (`Max-Age=0`), deletes the service worker's caches and
-  unregisters it, so the app isn't left in the browser for the next person, then does what Stage 8
-  does. Cognito's sign-out URL is `<site origin>/`, which now serves the sign-in page. Work saved in
+  the account has no access, deletes its service worker's caches and unregisters it. It does the same
+  when the API refuses the account as the app starts (for example, when a removed user reloads the
+  page). Copies already downloaded elsewhere can't be recalled.
+- **Sign-out**, from the app or from the sign-in page's no-access screen, deletes the three cookies
+  (`Max-Age=0`), deletes the service worker's caches and unregisters it, so the app isn't left in the
+  browser for the next person, then does what Stage 8 does. Cognito's sign-out URL is `<site origin>/`, which now serves the sign-in page. Work saved in
   the browser (drafts, cost tables, price lists) is still left in place. Only the service worker's
   own caches (named `takeoff-v<version>`) are deleted, here and for a removed user, never every
   cache: the cache of generated SVGs (AD-13) is kept across sign-out.
@@ -2561,10 +2564,12 @@ what protects data. Tesseract.js's code and language data still come from `cdn.j
 **SPA changes** (in the SPA repository)
 
 - Sign-in modules: renew the cookies on the timer and when the tab becomes visible, with the
-  responses above; when renewal gets 403, show that the account has no access, delete the service
-  worker's caches and unregister it; renew and reload once when a module fails to load; at sign-out,
-  delete the cookies and the service worker's caches, and unregister it.
-- The sign-in page: also keeps `expires` in `sessionStorage` when it sets the cookies.
+  responses above; when renewal gets 403, or the API refuses the account as the app starts, show that
+  the account has no access, delete the service worker's caches and unregister it; renew and reload
+  once when a module fails to load; at sign-out, delete the cookies and the service worker's caches,
+  and unregister it.
+- The sign-in page: also keeps `expires` in `sessionStorage` when it sets the cookies, and its
+  *Sign out* does the same as the app's.
 - `deploy.yml` (step 3, a separate pull request): the `deploy-site` pin is updated to the step 2
   commit. *Check the live site* checks that `/` without cookies returns 403 and the sign-in page, and,
   as now, `/signin`, `_app/version.json` and `config.json`. The comment about a missing file returning
@@ -2603,14 +2608,14 @@ In this order:
 **Automated tests**
 
 - SPA unit tests (Vitest, run by `check`):
-  - renewal a few minutes before `expires`, and when the tab becomes visible after that time; at once
+  - renewal 5 minutes before `expires`, and when the tab becomes visible after that time; at once
     when `expires` isn't known; each response above (403 shows no access, deletes the caches and
     unregisters the worker; 401 goes to the sign-in page; no response or an error tries again a
     minute later); the new `expires` is kept;
   - the sign-in page keeps `expires` with the cookies;
   - a module that fails to load renews and reloads once, not more;
-  - at sign-out, the cookies and the service worker's caches are deleted and the worker is
-    unregistered.
+  - at sign-out, from the app or the sign-in page, the cookies and the service worker's caches are
+    deleted and the worker is unregistered; only the worker's own caches (`takeoff-v*`) are deleted.
 - Infra (`tests/infra/test_site.py`): the default behaviour has the key group; the public behaviours
   are exactly those in Stage 8.2's table, with no key group; there is no `/_check/*` behaviour; 403 and
   404 serve `/signin` with 403 and a zero TTL; no behaviour has CloudFront Functions or Lambda@Edge.
@@ -2640,7 +2645,7 @@ In this order:
   renewed, and moving between pages works.
 - Remove a signed-in tester with `just revoke-user`. The app calls the API only when it starts and
   when it renews the cookies, so:
-  - in one tab, reload the page: it shows no access at once;
+  - in one tab, reload the page: it shows no access at once, and the service worker is unregistered;
   - in another tab, left open: within an hour renewal is refused, it shows no access, and the
     service worker is unregistered and its caches are empty.
 
