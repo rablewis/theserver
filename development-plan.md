@@ -2217,7 +2217,9 @@ In this order:
 
 ## Stage 8.2: Sign-in page and site cookies
 
-**Status: not started.**
+**Status: complete (2026-12-09).** Deployed to dev (`take-off-backend` commits `7e8f579`, `ec91248`
+for dev's key, and `9d248a6`, which removed `/auth/callback`; the SPA's pull request #298).
+`just integration dev` passes, and so do the manual / sanity checks.
 
 **Goal:** the first half of HR-3 (AD-39). The API issues CloudFront signed cookies to approved users,
 and sign-in moves to a small sign-in page that gets them. The site stays public in this stage: only a
@@ -2270,18 +2272,20 @@ nothing to do. Claude has read and write access to the SPA repository.
   route with a parameter in its path** (for example a project ID) can't be uploaded this way: give it a
   query string instead, or revisit this when one is added.
 - **The fallback page.** With `prerender = true`, adapter-static writes the prerendered `/` as
-  `index.html`, which is also the name of today's fallback page. SvelteKit's documentation advises a
-  different name for the fallback when pages are prerendered. Check the build: if the two clash, rename
-  the fallback `200.html` (it is used only by `npm run preview`).
+  `index.html`, which is also the name of the Stage 8 fallback page, and the two clash. The fallback is
+  therefore `200.html` (it is used only by `npm run preview`). Every page also refers to the app's files
+  from the site's root (`paths.relative: false`), so a page still works when it is served at a nested
+  path.
 - **The sign-in page** is small and built separately from the app: `signin.html`, with its files under
   `signin/`, including its own copy of the favicon. It refers only to `/signin/…` (absolute paths) and
   `/config.json`, because from Stage 8.3 it is also served at other paths as the error page. It reuses
   the Stage 8 sign-in modules (`src/lib/auth/`, which import nothing from SvelteKit), and takes over the
   app's sign-in:
   1. It loads `/config.json`, and shows the error page if it is missing or incomplete (as in Stage 8).
-  2. The **return path** is the `return` query parameter if there is one, otherwise the path and query
-     string the page was served at. Only a path on this site is accepted (as in Stage 8). The query
-     string is kept, so that routes given a query string instead of a path parameter come back
+  2. The **return path** is the `return` query parameter if the page is served at `/signin` and has
+     one, otherwise the path and query string the page was served at (at any other path, `return` is
+     part of that query string, not read). Only a path on this site is accepted (as in Stage 8). The
+     query string is kept, so that routes given a query string instead of a path parameter come back
      intact.
   3. If the tab has no tokens, it starts sign-in (PKCE and `state`, as in Stage 8). Cognito's
      callback URL becomes **`<site origin>/signin`** (it was `/auth/callback`).
@@ -2320,7 +2324,8 @@ nothing to do. Claude has read and write access to the SPA repository.
   `sessionStorage` only, as Stage 8 requires. Renewing them, and deleting them at sign-out, come in
   Stage 8.3, when they start to matter.
 - **The route guard.** A tab without tokens is sent to `/signin?return=<path and query>`, instead of
-  starting sign-in itself. A new tab on a deep link therefore goes through the sign-in page, and
+  starting sign-in itself, with `location.replace`, so the app's page isn't left in the tab's history.
+  A new tab on a deep link therefore goes through the sign-in page, and
   Cognito usually completes sign-in without asking again, as in Stage 8. Cognito's sign-out URL stays
   `<site origin>/`.
 - **Service worker.** It doesn't handle `/signin` or `/signin/*` requests (they go to the network and
@@ -2358,9 +2363,11 @@ locations.
   It imports the Stage 8 sign-in modules, not the app. The Vite plugin that serves it in `npm run dev`,
   as above.
 - `src/routes/+layout.ts`: `export const prerender = true`, with `ssr = false` as now, so the build
-  has a page for each route. The fallback page as above.
+  has a page for each route. `svelte.config.js`: the fallback `200.html` and `paths.relative: false`,
+  as above.
 - The `/auth/callback` route is removed, and `CALLBACK_PATH` in `src/lib/auth/auth.ts` becomes
-  `/signin`. The route guard sends a tab without tokens to `/signin?return=<path and query>`.
+  `/signin`. The route guard sends a tab without tokens to `/signin?return=<path and query>`, replacing
+  the page in the tab's history.
 - `src/lib/service-worker-rules.ts`: the `/signin` rules above, replacing the `/auth/callback` rule.
 - `deploy.yml`: the `deploy-site` pin is updated to the step 1 commit. *Check the live site* also
   checks that `/signin` returns 200 and HTML. `/` still returns 200 in this stage.
@@ -2368,8 +2375,10 @@ locations.
 **Python files** (in `take-off-backend`)
 
 - `infra/takeoff_infra/stacks/site.py`:
-  - a CloudFront public key from `infra/site_keys/<env>.pem` (synth stops with a message saying to run
-    `just set-site-key <env>` if the file is missing), and a key group holding it;
+  - a CloudFront public key from `infra/site_keys/<env>.pem` (`site_keys.py`: a placeholder if the
+    file is missing, which `deploy.py` refuses to deploy, with a message saying to run
+    `just set-site-key <env>`, so that `just check` still works for an environment without a key),
+    named with a hash of the key (a new key replaces the resource), and a key group holding it;
   - the public behaviours (`PUBLIC_PATHS`, as in the table above), with the same S3 origin and no
     key group;
   - the `/_check/*` behaviour, with the same S3 origin and the key group (`CHECK_PATH`, removed in
@@ -2394,8 +2403,11 @@ locations.
   sign-in page's hashed files under `signin/assets/` get the long cache, and old ones are kept, as for
   `_app/immutable/`; writes `_check/ok.txt`.
 - `infra/takeoff_infra/access.py`: `Takeoff-boundary` gets `secretsmanager:GetSecretValue` on
-  `secret:takeoff/*/site-cookie-key-*`, in `eu-west-2`. `Takeoff-cf-exec` already allows `cloudfront:*`,
-  and `Takeoff-devops-scripts` already allows creating and writing secrets under `takeoff/*`.
+  `secret:takeoff/*/site-cookie-key-*`, in `eu-west-2`. `Takeoff-devops-scripts` may run the policy
+  simulator on the Api stack's roles (`role/Takeoff-*-Api-*`), for the integration test of the API
+  Lambda's access. `Takeoff-cf-exec` already allows
+  `cloudfront:*`, and `Takeoff-devops-scripts` already allows creating and writing secrets under
+  `takeoff/*`.
 - `README.md` (in `take-off-backend`): the signing key, `set_site_key.py` and its recipe.
 - `tests/resource_coverage.py`: the public key and key group map to the cookie check test in
   `tests/integration/test_site.py`. Whatever maps to `test_sign_in_callback_returns_spa`, which is
@@ -2420,14 +2432,16 @@ In this order:
 **Automated tests**
 
 - SPA unit tests (Vitest, run by `check`):
-  - the sign-in page: each response in the table above; the return path is the `return` parameter or
-    the page's own path and query string, and can't lead to another site; the loop guard, which uses
-    the path and time kept in `sessionStorage`, not the cookies; it never loads anything under `_app/`;
+  - the sign-in page: each response in the table above; the return path is the `return` parameter
+    (at `/signin` only) or the page's own path and query string, and can't lead to another site; the
+    loop guard, which uses the path and time kept in `sessionStorage`, not the cookies; it never loads
+    anything under `_app/`;
   - the cookies are set with exactly `Secure; SameSite=Lax; Path=/` and the right `Max-Age`, with no
     `Domain`;
   - the route guard sends a tab without tokens to `/signin?return=<path and query>`;
   - the service worker's rules: `/signin` and `/signin/*` are neither answered nor saved.
-- Infra (`tests/infra/test_site.py`): the public key comes from the environment's `.pem` file; the
+- Infra (`tests/infra/test_site.py`): the public key comes from the environment's `.pem` file, or is
+  the placeholder if there is none, and its name holds a hash of the key; the
   public behaviours are exactly those in the table, with no key group; `/_check/*` has the key group;
   the default behaviour has no key group yet, and the error responses are unchanged; no behaviour has
   CloudFront Functions or Lambda@Edge.
