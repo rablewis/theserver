@@ -2530,6 +2530,13 @@ administrator has nothing to do. Claude has read and write access to the SPA rep
   Stage 8 refreshes the tokens only when an API call needs one, so renewal can't wait for a refresh:
   it gets an access token (refreshed first if it expires soon, as in Stage 8), then calls
   `POST /v1/site-cookies`. Every renewal checks the users table again.
+  - **When the cookies expire.** The app can't read it from the cookies' attributes, so the sign-in
+    page also keeps `expires` in `sessionStorage` when it sets them, and so does each renewal. When
+    the app doesn't know it (a tab signed in through the Stage 8.2 page), it renews at once.
+  - **Responses.** 200: sets the cookies and keeps the new `expires`. 403 with `access_denied`: as for
+    a removed user, below. 401 that a refresh can't fix: the tab goes to the sign-in page, as the route
+    guard does. No response, 429 or 503 after the API client's retries, or another error: tries again
+    every minute until it works; the cookies keep working until they expire.
 - **A file that fails to load.** The app can't see why a module didn't load: a failed import gives no
   status. So on any failure to load a module (Vite's `vite:preloadError` event, or a route's code
   that fails to load), the app renews the cookies and reloads once. A second failure within a minute
@@ -2538,8 +2545,12 @@ administrator has nothing to do. Claude has read and write access to the SPA rep
   cookies work until they expire, within an hour, and renewing them gets 403. The app then shows that
   the account has no access, deletes its service worker's caches and unregisters it. Copies already
   downloaded elsewhere can't be recalled.
-- **Sign-out** deletes the three cookies (`Max-Age=0`), then does what Stage 8 does. Cognito's sign-out
-  URL is `<site origin>/`, which now serves the sign-in page.
+- **Sign-out** deletes the three cookies (`Max-Age=0`), deletes the service worker's caches and
+  unregisters it, so the app isn't left in the browser for the next person, then does what Stage 8
+  does. Cognito's sign-out URL is `<site origin>/`, which now serves the sign-in page. Work saved in
+  the browser (drafts, cost tables, price lists) is still left in place. Only the service worker's
+  own caches (named `takeoff-v<version>`) are deleted, here and for a removed user, never every
+  cache: the cache of generated SVGs (AD-13) is kept across sign-out.
 - **Service worker.** Its own script, `service-worker.js`, needs the cookies. When they have expired,
   the browser's update check fails and the installed worker keeps running until a later check
   succeeds.
@@ -2549,9 +2560,11 @@ what protects data. Tesseract.js's code and language data still come from `cdn.j
 
 **SPA changes** (in the SPA repository)
 
-- Sign-in modules: renew the cookies on the timer and when the tab becomes visible; when renewal gets
-  403, show that the account has no access, delete the service worker's caches and unregister it;
-  renew and reload once when a module fails to load; delete the cookies at sign-out.
+- Sign-in modules: renew the cookies on the timer and when the tab becomes visible, with the
+  responses above; when renewal gets 403, show that the account has no access, delete the service
+  worker's caches and unregister it; renew and reload once when a module fails to load; at sign-out,
+  delete the cookies and the service worker's caches, and unregister it.
+- The sign-in page: also keeps `expires` in `sessionStorage` when it sets the cookies.
 - `deploy.yml` (step 3, a separate pull request): the `deploy-site` pin is updated to the step 2
   commit. *Check the live site* checks that `/` without cookies returns 403 and the sign-in page, and,
   as now, `/signin`, `_app/version.json` and `config.json`. The comment about a missing file returning
@@ -2561,12 +2574,14 @@ what protects data. Tesseract.js's code and language data still come from `cdn.j
 
 - `infra/takeoff_infra/stacks/site.py`: the default behaviour's trusted key group; the `/_check/*`
   behaviour removed; the new error responses; the module's docstring.
-- `scripts/dev/upload_site.py`: stops writing `_check/ok.txt`. The next upload deletes it, as it
-  isn't in the build.
+- `scripts/dev/upload_site.py`: stops writing `_check/ok.txt`, and takes it out of the files every
+  upload keeps (`CHECK_KEY` goes), so the next upload deletes it, as it isn't in the build.
 - `tests/resource_coverage.py`: the key group maps to the integration test that loads the site
-  without cookies. `Distribution/Resource`, `SiteBucket/Policy/Resource` and the origin access control
-  map to the tests that load the site with cookies, as `test_site_root_returns_html` and
-  `test_deep_link_returns_spa` are replaced.
+  without cookies, and the public key to a test that loads it with cookies (both mapped to
+  `test_check_file_needs_the_cookies` until now). `Distribution/Resource`, `SiteBucket/Policy/Resource`
+  and the origin access control map to the tests that load the site with cookies, as
+  `test_site_root_returns_html`, `test_deep_link_returns_spa`, `test_immutable_files` and
+  `test_route_pages_are_uploaded`, which load it without cookies, are replaced.
 
 **AWS resources:** the distribution's default behaviour and error responses change, and its
 `/_check/*` behaviour is removed.
@@ -2574,7 +2589,10 @@ what protects data. Tesseract.js's code and language data still come from `cdn.j
 In this order:
 
 1. In the SPA repository, on a branch: the sign-in module changes and their tests. Open a pull
-   request, which runs `check`, and merge it when it passes. The site is still public.
+   request, which runs `check`, and merge it when it passes. The site is still public. Each tester
+   then reloads the dev site once, so that the new app, which renews the cookies, replaces the one
+   their service worker has cached: the old app never renews them, so it would stop loading files
+   within an hour of step 2.
 2. `take-off-backend`: the changes above; `just check`; commit and push; `just deploy dev`. The site
    is now closed to everyone without cookies. Merge no other SPA change until step 3: the pipeline's
    old check expects `/` to return 200.
@@ -2585,14 +2603,19 @@ In this order:
 **Automated tests**
 
 - SPA unit tests (Vitest, run by `check`):
-  - renewal a few minutes before `expires`, and when the tab becomes visible after that time; a 403
-    on renewal shows no access, deletes the caches and unregisters the worker;
+  - renewal a few minutes before `expires`, and when the tab becomes visible after that time; at once
+    when `expires` isn't known; each response above (403 shows no access, deletes the caches and
+    unregisters the worker; 401 goes to the sign-in page; no response or an error tries again a
+    minute later); the new `expires` is kept;
+  - the sign-in page keeps `expires` with the cookies;
   - a module that fails to load renews and reloads once, not more;
-  - the cookies are deleted at sign-out.
+  - at sign-out, the cookies and the service worker's caches are deleted and the worker is
+    unregistered.
 - Infra (`tests/infra/test_site.py`): the default behaviour has the key group; the public behaviours
   are exactly those in Stage 8.2's table, with no key group; there is no `/_check/*` behaviour; 403 and
   404 serve `/signin` with 403 and a zero TTL; no behaviour has CloudFront Functions or Lambda@Edge.
-- Unit (`tests/unit/test_upload_site.py`): no `_check/` file is written.
+- Unit (`tests/unit/test_upload_site.py`): no `_check/` file is written, and an old `_check/ok.txt` in
+  the bucket is deleted.
 - Integration (`tests/integration/test_site.py`), replacing the Stage 2, 7, 8 and 8.2 checks that load
   the SPA without cookies, and the `/_check/` checks:
   - without cookies: `/`, `/table`, `/index.html`, an `_app/immutable/` file and `service-worker.js`
@@ -2615,10 +2638,15 @@ In this order:
   are renewed, and moving between pages works.
 - Put the computer to sleep for more than an hour with the app open, then wake it: the cookies are
   renewed, and moving between pages works.
-- Remove a signed-in tester with `just revoke-user`: their next API call shows no access. Within an hour
-  renewal is refused, after which the service worker is unregistered and its caches are empty. Approve
-  them again.
-- Sign out: the cookies are gone, and `/` shows sign-in.
+- Remove a signed-in tester with `just revoke-user`. The app calls the API only when it starts and
+  when it renews the cookies, so:
+  - in one tab, reload the page: it shows no access at once;
+  - in another tab, left open: within an hour renewal is refused, it shows no access, and the
+    service worker is unregistered and its caches are empty.
+
+  Approve them again.
+- Sign out: the cookies are gone, the service worker is unregistered and its caches are empty, and `/`
+  shows sign-in.
 - A new tab opened on a deep link while signed in elsewhere goes through sign-in, usually without
   asking again, and reaches that page.
 - The SPA's existing features still work for a signed-in user (the list in Stage 7's checks, apart
