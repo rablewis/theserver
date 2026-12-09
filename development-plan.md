@@ -6,9 +6,9 @@ done. It implements [`high-level-requirements.md`](high-level-requirements.md) a
 decisions in [`architecture/decisions.md`](architecture/decisions.md).
 
 Each stage is deployed to **dev** and its tests pass there before the next stage starts, except
-Stages 4.1 and 4.2 (Google and Facebook sign-in), which are deferred and must be done by Stage 18,
+Stages 4.1 and 4.2 (Google and Facebook sign-in), which are deferred and must be done by Stage 19,
 and Stage 8.1, a spike that leaves nothing deployed and has no automated tests.
-The **test** and **prod** environments are set up in Stage 18 (AD-14: all three live in one
+The **test** and **prod** environments are set up in Stage 19 (AD-14: all three live in one
 AWS account).
 
 Decisions that must still be made, and the stage each one blocks, are listed in
@@ -24,7 +24,7 @@ Decisions that must still be made, and the stage each one blocks, are listed in
   `infra/takeoff_infra/config.py` and checked by tests.
 - **AWS account:** `303770518256`, shared by dev, test and prod (AD-14). Set in
   `infra/takeoff_infra/config.py` and checked by tests.
-- **Domain:** until Stage 19, each environment uses its CloudFront default
+- **Domain:** until Stage 20, each environment uses its CloudFront default
   domain (`https://dxxxx.cloudfront.net`) and its Cognito managed-login prefix domain.
 - **Front end:** the SPA lives in another repository, on GitHub. Until Stage 7 the site is a
   placeholder page. Stage 7 adds a GitHub Actions pipeline that deploys the SPA to dev, and Stage 8 adds
@@ -45,13 +45,13 @@ justfile                          # project commands (just): setup, check, deplo
 infra/
   app.py                          # CDK app: builds the stacks for one environment (-c env=dev|test|prod)
   access_app.py                   # CDK app for the account-wide Takeoff-access stack (takeoff-admin only)
-  domain_app.py                   # CDK app for the account-wide Takeoff-domain stack in us-east-1 (takeoff-admin only, Stage 19)
+  domain_app.py                   # CDK app for the account-wide Takeoff-domain stack in us-east-1 (takeoff-admin only, Stage 20)
   cdk.json
   site_keys/                      # <env>.pem: public keys for the site's signed cookies (Stage 8.2)
   takeoff_infra/
     config.py                     # per-environment settings
     access.py                     # IAM managed policies only: Takeoff-cf-exec, Takeoff-boundary, takeoff-devops's policies
-    domain.py                     # hosted zones, CAA records and us-east-1 certificates (Stage 19)
+    domain.py                     # hosted zones, CAA records and us-east-1 certificates (Stage 20)
     stacks/
       site.py                     # S3 site bucket + CloudFront
       data.py                     # S3 data bucket
@@ -106,7 +106,7 @@ Rules:
 - Tests sign in through a **test-only app client** with `ADMIN_USER_PASSWORD_AUTH`. That
   client exists in dev and test only.
 - `conftest.py` **refuses to run the integration suite with `--env prod`**. Prod has its own
-  non-destructive smoke tests (`tests/smoke/`, Stage 18).
+  non-destructive smoke tests (`tests/smoke/`, Stage 19).
 - **UK residency (NF-6)** is checked at every stage: an infra test fails if any stack is not
   pinned to `eu-west-2`, or if any template names another region (in an ARN, a replication
   rule or a cross-region reference), apart from the global services allowed by AD-22.
@@ -815,7 +815,7 @@ holds the accounts and sends the emails, and all its settings are in
    it confirms the account and marks the address as verified.
 3. The user signs in with the email address and password. *Forgot password* emails a reset code.
 
-The same set-up applies to test and prod (Stage 18); Stage 19 changes the sender to SES (AD-27).
+The same set-up applies to test and prod (Stage 19); Stage 20 changes the sender to SES (AD-27).
 
 **Python files**
 
@@ -827,7 +827,7 @@ The same set-up applies to test and prod (Stage 18); Stage 19 changes the sender
     - **Self sign-up on** (`self_sign_up_enabled=True`; CDK's default is off, which would
       break AU-4), with email addresses auto-verified (`auto_verify=AutoVerifiedAttrs(email=True)`).
     - **Email** from Cognito's default sender (`UserPoolEmail.with_cognito()`) in every
-      environment until Stage 19 (AD-27). Email addresses are verified with a **code**
+      environment until Stage 20 (AD-27). Email addresses are verified with a **code**
       (`VerificationEmailStyle.CODE`), and password reset is by email only
       (`AccountRecovery.EMAIL_ONLY`). The default sender allows about 50 emails a day for the
       whole account, so manual sign-up tests should use only a few addresses.
@@ -894,7 +894,7 @@ The same set-up applies to test and prod (Stage 18); Stage 19 changes the sender
       (`StringEquals aws:ResourceTag/takeoff:env prod`), so tests and scripts can't create,
       sign in as or delete prod users, or list them (their email addresses and names are
       personal data). Pool ARNs contain a random ID, so they can't be told apart by name.
-      Stage 18's smoke tests show the deny works on the real prod pool;
+      Stage 19's smoke tests show the deny works on the real prod pool;
     - for `set_idp_secrets.py` (Stage 4.1), on `arn:aws:secretsmanager:eu-west-2:303770518256:secret:takeoff/*`:
       `secretsmanager:CreateSecret`, `secretsmanager:PutSecretValue` and
       `secretsmanager:DescribeSecret`. Not `GetSecretValue`: `takeoff-devops` can write the
@@ -951,7 +951,7 @@ In this order:
    to attach.
 3. `takeoff-devops`: `just deploy dev` creates the `Takeoff-dev-Auth` stack: the User Pool
    (Essentials feature plan), its domain and managed login branding and the two app clients.
-   No SES until Stage 19 (AD-27).
+   No SES until Stage 20 (AD-27).
 4. `just upload-site dev site_placeholder`, so `config.json` gets the sign-in settings and the
    placeholder gets its sign-in.
 5. `just integration dev`.
@@ -1053,7 +1053,7 @@ The redirect URI is Cognito's, not the SPA's `/auth/callback`: Google returns th
 Cognito, which then returns them to the SPA.
 
 1. **Create the project** `Take-off non-prod`, and add a second admin under *IAM & Admin > IAM*
-   (role Owner). The `Take-off` prod project is created in Stage 18.
+   (role Owner). The `Take-off` prod project is created in Stage 19.
 2. **Register the app:** open *Google Auth Platform* in that project and choose *Get started*.
    Enter the app name, the user support email and a contact email, and choose the audience
    *External*.
@@ -1084,7 +1084,7 @@ Until then Google shows `redirect_uri_mismatch`.
   reads a reference only when the resource it is in changes, so a reference to "the current
   version" would leave Cognito with the old secret after a rotation. A new version ID changes
   the template, so the next deploy updates the provider. An environment with no entry yet (test
-  and prod before Stage 18) still synthesises, with a placeholder version, but `deploy.py`
+  and prod before Stage 19) still synthesises, with a placeholder version, but `deploy.py`
   refuses to deploy it. Cognito returns the client secret to anyone allowed
   `DescribeIdentityProvider`; `takeoff-devops` isn't given that action.
 - `scripts/ops/set_idp_secrets.py` and a `just set-idp-secrets <env> <provider>` recipe: stores
@@ -1156,7 +1156,7 @@ In this order:
   list isn't needed when an app requests only `openid`, `email` and `profile`, which is all
   Take-off requests, so the sign-in will probably succeed. If it does, the list doesn't keep the
   public out of dev and test. People who aren't approved in that environment
-  can sign in but can't use the API, which limits what that exposes. Before Stage 18, either
+  can sign in but can't use the API, which limits what that exposes. Before Stage 19, either
   accept that and correct AD-29, or restrict sign-in itself (for example with a pre sign-up
   Lambda trigger), and record the decision.
 
@@ -1185,7 +1185,7 @@ differ. Use these values:
 1. **Create the prod app** `Take-off`: choose *Create App*, enter the name and a contact email,
    and pick the use case *Authenticate and request data from users with Facebook Login*. Choose
    the organisation's business portfolio if it has one. Leave the app in Development mode; Live
-   mode, business verification and app review are Stage 18 tasks. Add a second admin under the
+   mode, business verification and app review are Stage 19 tasks. Add a second admin under the
    app's roles (in Business Manager if the app is connected to a portfolio).
 2. **Create the dev test app:** in the prod app's dashboard, open the app selection menu at the
    top left, choose *Create Test App* and name it `Take-off dev`. It copies the prod app's
@@ -1406,7 +1406,7 @@ This comes before Stage 9, so that no route that reads or writes user data exist
 
 **Before this stage:** Stage 5 is deployed to dev. Stages 4.1 and 4.2 aren't needed. `takeoff-admin` is
 available for step 2. The administrator has nothing to do for dev; their own permissions on prod's
-table (below) are needed by Stage 18. Tell the front-end team what a refused user sees (below): the
+table (below) are needed by Stage 19. Tell the front-end team what a refused user sees (below): the
 403 and 503 responses, and that neither may send the user back to sign-in.
 
 **The table.** One per environment, `takeoff-<env>-users`, with string keys `pk` and `sk`:
@@ -1710,7 +1710,7 @@ This stage changes how the SPA is built and hosted, not what it does. Stage 8 co
 and the API.
 
 **Scope.** The pipeline deploys the SPA only, and only to dev (AD-36). How the SPA reaches test and
-prod is decided for Stage 18 (DN-27). The server side is still deployed with `just deploy` (DN-19).
+prod is decided for Stage 19 (DN-27). The server side is still deployed with `just deploy` (DN-19).
 
 **Until Stage 8 is done:**
 
@@ -1844,7 +1844,7 @@ No test user, token or other credential is put in GitHub.
     isn't set, so `_app/version.json` shows which commit is live. The service worker's cache name uses
     it too;
   - a new `src/routes/+layout.ts` with `export const ssr = false` (client-side rendering only);
-  - `src/app.html`: `<meta name="robots" content="noindex">`, as on the placeholder, until Stage 19.
+  - `src/app.html`: `<meta name="robots" content="noindex">`, as on the placeholder, until Stage 20.
     `robots.txt` stays as it is: crawlers must be able to read the page to see `noindex`;
   - the adapter, its fallback and the base path are already right.
 
@@ -1973,7 +1973,7 @@ checks pass. `site_placeholder/` was deleted in `take-off-backend` commit `79e28
 API already deployed: users sign in and out with Cognito (Stage 4), and the SPA calls the API with their
 access token (Stage 5) and handles users who aren't authorised (Stage 6).
 
-Stages 9 to 18 can then be tried in the real SPA as their API routes are added.
+Stages 9 to 19 can then be tried in the real SPA as their API routes are added.
 
 **Before this stage:** Stage 7 is done, so merging to the SPA's `main` deploys it to dev. No
 administrator, `just deploy-access` or `just deploy` is needed. Stages 4.1 and 4.2 aren't needed: managed
@@ -1982,9 +1982,9 @@ login shows the Google and Facebook buttons once they are switched on.
 The manual checks need two email accounts in dev's User Pool: one approved with `just allow-user dev
 <email>`, and one that isn't approved. Each tester signs in in their own browser profile.
 
-**Working offline is not possible from this stage until Stage 20 (AD-38).** Since Stage 7 the SPA
+**Working offline is not possible from this stage until Stage 21 (AD-38).** Since Stage 7 the SPA
 has worked offline, but from this stage it needs the network to start and to stay signed in. This is
-accepted; Stage 20 explains why and brings offline use back.
+accepted; Stage 21 explains why and brings offline use back.
 
 **The SPA repository** (checked again on 2026-12-03, at `main` commit `2d49e6f`; Stage 7 has the full
 review):
@@ -2139,7 +2139,7 @@ In this order:
     again.
   - Leave the app open for more than an hour, then use it: it refreshes and the call succeeds.
 - The SPA's existing features still work for a signed-in user (the list in Stage 7's checks, apart
-  from working offline, which waits for Stage 20).
+  from working offline, which waits for Stage 21).
 
 ---
 
@@ -2490,7 +2490,7 @@ In this order:
 - `npm run dev`, with `config.json` from `just site-config dev`: sign-in through
   `http://localhost:5173/signin` works.
 - The SPA's existing features still work for a signed-in user (the list in Stage 7's checks, apart
-  from working offline, which waits for Stage 20).
+  from working offline, which waits for Stage 21).
 
 ---
 
@@ -2655,7 +2655,7 @@ In this order:
 - A new tab opened on a deep link while signed in elsewhere goes through sign-in, usually without
   asking again, and reaches that page.
 - The SPA's existing features still work for a signed-in user (the list in Stage 7's checks, apart
-  from working offline, which waits for Stage 20).
+  from working offline, which waits for Stage 21).
 
 ---
 
@@ -2837,7 +2837,7 @@ In this order:
 - Two tabs, signed in as A and B (sign in as A in one tab, then in a second tab sign out and sign in as
   B; the first tab keeps A's tokens): each shows only its own user's work.
 - The SPA's existing features still work for a signed-in user (the list in Stage 7's checks, apart
-  from working offline, which waits for Stage 20).
+  from working offline, which waits for Stage 21).
 
 ---
 
@@ -2963,7 +2963,7 @@ cover the whole system, not just the Lambda:
 - The estimates are for planning and haven't been measured. The manual checks below measure them.
 - **Event delivery:** AWS says notifications usually arrive in seconds but "can sometimes take a minute
   or longer", and gives no maximum. If delivery takes more than its allowance, a long run can miss NF-4,
-  whatever the timeout is. The total time is logged, and Stage 17 adds an alarm.
+  whatever the timeout is. The total time is logged, and Stage 18 adds an alarm.
 - **Cold start:** Lambda limits starting a function (its *init* phase) to 10 seconds, and the function's
   timeout doesn't include it. A start that takes longer is tried again inside the 90 seconds.
 - **The run:** the handler stops when **10 seconds** are left before the timeout, to delete the images
@@ -3084,7 +3084,146 @@ cover the whole system, not just the Lambda:
 
 ---
 
-## Stage 17: Monitoring, limits and tuning
+## Stage 17: Update end-to-end tests
+
+**Status: not started.**
+
+**Goal:** the SPA's end-to-end tests (Playwright, `npm run test:e2e`) pass again, test the app as it
+now is, and run again in GitHub Actions on every pull request. They were written before the app
+needed sign-in, and nothing has changed them since Stage 4. Since then:
+
+| Stage | What changed for the tests |
+| --- | --- |
+| 7 | `e2e-tests.yml` is switched off (disabled in the repository's Actions settings): the tests run only locally, against `npm run dev` |
+| 8 | Every page needs a signed-in, approved user: the app loads `/config.json`, needs tokens in `sessionStorage`, and asks the API (`GET /v1/projects`) before it shows any page. Working offline is switched off until Stage 21 |
+| 8.2 | A tab without tokens goes to the sign-in page at `/signin`, which signs in with Cognito, comes back to `/signin`, and gets the site's cookies from `POST /v1/site-cookies`. `npm run dev` serves the sign-in page through a Vite plugin |
+| 8.3 | The app renews the cookies while it is open; sign-out deletes them and the service worker; an account without access also loses the service worker |
+| 10 | Every `localStorage` key and IndexedDB database has the user's `sub` in its name, and old names are deleted at start-up |
+
+So `01-loading.test.ts` checks that the workspace is "reachable without signing in", and every other
+test that opens a page reaches only the sign-in page, or the error page when there is no
+`static/config.json`. Tests that read or write browser storage directly (in `01`, `03`, `12`, `13`
+and `22` when this stage was written) use names that Stage 10 changed. `14-offline.test.ts` expects
+the app to work offline.
+
+**Before this stage:** Stage 16 is complete. Nothing in AWS changes, and the administrator has
+nothing to do. Claude has read and write access to the SPA repository.
+
+**How it works**
+
+- **No AWS in the tests.** The tests stub Cognito and the API with Playwright's `page.route`, as the
+  unit tests stub `fetch`. They need no credentials, network access to AWS or test users, and no
+  `static/config.json`, so they run the same on any machine, and would run in GitHub without any
+  credential in it (as Stage 7 requires). The integration tests in `take-off-backend` already test
+  the real sign-in, API and site.
+- **A shared fixture** (`tests/e2e/fixtures.ts`), which every test file imports in place of
+  `@playwright/test`:
+  - `/config.json` returns test settings, with an API origin and login domain that are never real
+    hosts (for example `https://api.test.invalid` and `login.test.invalid`);
+  - Cognito: `/oauth2/authorize` redirects straight back to `/signin` with a code and the `state` it
+    was given; `/oauth2/token` returns tokens (an unsigned JWT with a fixed test `sub` and name) for a
+    code or a refresh token; `/oauth2/revoke` returns 200; `/logout` redirects to its `logout_uri`;
+  - the API: `GET /v1/projects` returns `{"projects": []}`, and `POST /v1/site-cookies` returns three
+    cookies and an `expires` an hour ahead. A test can change any reply (403 `access_denied`, 401, no
+    response) for the sign-in tests;
+  - a **signed-in** page by default: the fixture signs in once through the sign-in page, as a user
+    would, then the test goes to the page it wants. Tests that need to start signed out ask for that.
+  - service workers are blocked (`serviceWorkers: 'block'`), apart from the tests that are about the
+    service worker, because Playwright doesn't see requests that a service worker answers.
+- **Browser storage.** Tests that put saved work in place first, or read what was saved, use helpers
+  that name keys and databases the way the app's storage module does (Stage 10), for the fixture's
+  `sub`, instead of the old names.
+- **Working offline** waits for Stage 21. Tests in `14-offline.test.ts` that need it are marked
+  `test.fixme`, with a comment naming Stage 21, rather than deleted. The online/offline banner tests
+  stay.
+- **In GitHub Actions.** `e2e-tests.yml` runs the suite on every pull request (and by hand, with
+  `workflow_dispatch`), as it did before Stage 7, against `npm run dev` on the runner:
+  - it has only `contents: read`, no AWS role and no secrets: the stubs make the tests need none, so
+    nothing changes for residency (the runner handles the SPA's code and the generated test PDFs,
+    never user data);
+  - it doesn't run on pushes to `main`: the pull request has already run it, and the suite is long;
+  - its `quick` job (type-check and unit tests) is removed, because `deploy.yml`'s `check` does the
+    same on every pull request; the `e2e` job runs on its own;
+  - its actions are pinned to full commit SHAs with the version in a comment, and Node to the same
+    version, as in `deploy.yml`; `playwright install --with-deps chromium` installs the browser;
+  - on failure it uploads the Playwright report and traces, kept for 7 days, as now.
+
+  The workflow is switched on again in the repository's Actions settings (`gh workflow enable`)
+  only once the pull request that fixes the tests is ready (step 4), so it never runs the old,
+  failing suite. As with `check` (AD-36), GitHub Free can't require it to pass before merging: pull requests
+  are merged only when both pass, by agreement.
+- **Run time and minutes.** The suite took up to an hour in Stage 7, and GitHub Free includes a
+  limited number of Actions minutes a month for private repositories. Step 1 measures the run time
+  locally, and step 5 in GitHub. If a run takes much more than 30 minutes, or the month's minutes
+  would run out, run it only on pull requests that are ready for review (not drafts), and record
+  the choice in `e2e-tests.yml`'s comments.
+
+**SPA changes** (in the SPA repository)
+
+- `tests/e2e/fixtures.ts` (new), as above, and `tests/e2e/helpers.ts`: `loadPdf` and the other
+  helpers start from a signed-in page; the storage helpers.
+- Every `tests/e2e/*.test.ts` imports `test` and `expect` from the fixture.
+- `01-loading.test.ts`: *Main workspace is reachable without signing in* is replaced by sign-in
+  tests (below). Its other tests use the storage helpers.
+- `03`, `12`, `13` and `22`: the storage helpers in place of the old key names.
+- `14-offline.test.ts`: as above.
+- `playwright.config.ts`: unchanged, apart from anything the fixture needs (it still runs
+  `npm run dev`).
+- `.github/workflows/e2e-tests.yml`: as above. Running the tests against the built site instead of
+  `npm run dev` is a separate decision.
+- `CLAUDE.md`: how the end-to-end tests sign in, that they need no `static/config.json`, and that
+  they run on every pull request.
+
+**Python files:** none. **AWS resources:** none.
+
+In this order:
+
+1. In the SPA repository, on a branch: run `npm run test:e2e` as it is, and keep the list of
+   failures and the run time, to compare with at the end. Check the Stage 10 table of storage names
+   against the app again.
+2. Write the fixture and the storage helpers; move every test file to them; change `01` and `14` as
+   above; add the sign-in tests; change `e2e-tests.yml` as above.
+3. `npm run test:e2e` passes, apart from the `test.fixme` tests. Any test that fails for a reason
+   other than sign-in, storage names or working offline is a real change in the app: fix the test if
+   the app is right, or list it in the pull request if it isn't, rather than changing the test to
+   match a fault.
+4. Open a pull request, which runs `check`, and merge it when it passes. The end-to-end workflow is
+   still switched off, so before merging, run it once on the branch by hand (enable it, then
+   `gh workflow run e2e-tests.yml --ref <branch>`) and check it passes there too. Nothing is deployed
+   that changes the site: the tests aren't part of the build.
+5. Leave the workflow switched on (`gh workflow enable e2e-tests.yml`, if it was switched off again).
+   Check the next pull request runs it, and how long it takes. Apply the rule in *Run time and
+   minutes* if needed.
+
+**Automated tests** (Playwright: `npm run test:e2e` locally, and `e2e-tests.yml` on every pull
+request)
+
+- Every existing test passes as a signed-in user, apart from those that need working offline.
+- Sign-in, through the sign-in page with the stubbed Cognito and API:
+  - a tab without tokens, opened on a deep link (`/table?x=1`), goes to `/signin`, signs in, and
+    reaches the deep link; the three cookies are set;
+  - an account without access is shown that it has no access, with *Sign out*, and never loads the
+    workspace;
+  - the API unreachable: the connection message, with *Try again*;
+  - a path that isn't a page of the app: "Page not found", with a link to `/`.
+- Sign-out from the navigation bar: the cookies are deleted, the tokens are gone, and the browser
+  goes to Cognito's sign-out, then back to the sign-in page.
+- Renewal, with Playwright's clock (`page.clock`): after 55 minutes the app calls
+  `POST /v1/site-cookies` again and sets new cookies; a 403 then shows that the account has no access.
+- Saved work is kept for the signed-in `sub`, and a second user (a second `sub`) doesn't see it.
+
+**Manual / sanity checks**
+
+- Run `npm run test:e2e` on a machine without `static/config.json` and without AWS credentials: it
+  passes.
+- Compare the failures from step 1 with the result: each one is fixed, marked `test.fixme` with a
+  reason, or listed in the pull request.
+- In GitHub: *E2E tests* shows as active in the Actions settings; a pull request runs it and it
+  passes; the workflow has no AWS role or secrets; a failing run uploads the Playwright report.
+
+---
+
+## Stage 18: Monitoring, limits and tuning
 
 **Goal:** know when something goes wrong, and keep the shared account's environments from
 affecting each other (AD-14).
@@ -3107,7 +3246,7 @@ affecting each other (AD-14).
 - **Sign-up abuse (review before prod opens, from Stage 4).** Self sign-up is open, and
   Cognito's default sender allows about 50 emails a day for the whole account (AD-27), so a
   person or bot repeatedly signing up on any environment's login page could use up the
-  allowance and block sign-ups and password resets in every environment. SES (Stage 19) raises
+  allowance and block sign-ups and password resets in every environment. SES (Stage 20) raises
   the limit but doesn't stop the abuse. Decide whether prod needs AWS WAF on the User Pool
   (rate-based rules, regional, extra cost and `wafv2` permissions in `Takeoff-cf-exec`) or the
   Plus feature plan's threat protection (AD-26), and record the decision.
@@ -3139,7 +3278,7 @@ affecting each other (AD-14).
 
 ---
 
-## Stage 18: test and prod environments
+## Stage 19: test and prod environments
 
 **Goal:** NF-5: three separate environments.
 
@@ -3163,7 +3302,7 @@ affecting each other (AD-14).
     `upload_site.py --ambient-credentials` stays refused for prod.
 - **Sign-ups in prod before launch (from Stage 8).** The SPA has a working sign-in and sign-up, so
   deploying it to prod lets anyone who finds the URL create a prod account before launch. Decide
-  whether to accept this until Stage 19, deleting any unexpected accounts before launch, or to deploy
+  whether to accept this until Stage 20, deleting any unexpected accounts before launch, or to deploy
   the SPA to prod only for the checks. Either way, Stage 6 means such accounts can't use the API
   unless their address is approved in prod.
 - **Authorised users (Stage 6).** After each environment's first deploy, approve its users: test's
@@ -3179,11 +3318,11 @@ affecting each other (AD-14).
 - `scripts/dev/smoke_test.py`: runs the right suite for an environment (integration for dev and
   test, smoke for prod).
 - `infra/takeoff_infra/config.py`: final settings for test and prod (retain policies, no test
-  client in prod). Custom domains and SES email come in Stage 19.
+  client in prod). Custom domains and SES email come in Stage 20.
 
 **AWS resources**
 
-- Every stack from Stages 1–17 deployed as `Takeoff-test-*` and `Takeoff-prod-*`, using
+- Every stack from Stages 1–18 deployed as `Takeoff-test-*` and `Takeoff-prod-*`, using
   `scripts/dev/deploy.py` (prod asks for confirmation).
 - Google and Facebook set-up for test and prod, following Stages 4.1 and 4.2 with each
   environment's own domain prefix (`pf-takeoff-test`, `pf-takeoff-prod`) and the AD-29 split:
@@ -3192,8 +3331,8 @@ affecting each other (AD-14).
   values with `just set-idp-secrets <env> <provider>`, commit the version IDs, then deploy.
 - The site's signing key for test and prod (Stage 8.2): `just set-site-key <env>` before each
   environment's first deploy (prod with its typed confirmation), and commit `infra/site_keys/<env>.pem`.
-- No SES yet: until Stage 19, prod uses Cognito's default email sender, which has a low daily
-  limit. Don't open prod to users before Stage 19 is done.
+- No SES yet: until Stage 20, prod uses Cognito's default email sender, which has a low daily
+  limit. Don't open prod to users before Stage 20 is done.
 
 **Automated tests**
 
@@ -3212,14 +3351,14 @@ affecting each other (AD-14).
 
 ---
 
-## Stage 19: Custom domain
+## Stage 20: Custom domain
 
 **Goal:** users reach the Take-off site and sign-in pages in prod through the project's own
 domain instead of the CloudFront and Cognito default domains (DN-4). The **test** environment
 uses the same pattern on a separate non-production domain, so every custom-domain setting is
 tried in test before prod. dev keeps the default domains.
 
-Open prod to users **after** this stage, not after Stage 18. The site's origin changes here,
+Open prod to users **after** this stage, not after Stage 19. The site's origin changes here,
 and browsers keep sign-in state and the SVG cache (AD-13) per origin, so users who started on
 the `cloudfront.net` domain would lose both and would have to update their bookmarks.
 
@@ -3270,7 +3409,7 @@ What is deliberately left out, to keep the stage simple (AD-22):
   sign-in fails there, because Cognito's callback URLs and the API's CORS origins list only the
   custom domain.
 
-  **Possible later addition (after Stage 19):** a CloudFront Function on the distribution's
+  **Possible later addition (after Stage 20):** a CloudFront Function on the distribution's
   viewer requests could return a 301 from `www.<domain>` and from the `cloudfront.net` address
   to the SPA host, keeping the path and query string. It would be about 15 lines of
   JavaScript, deployed with the `Site` stack from `eu-west-2` (no `us-east-1` bootstrap, no
@@ -3354,7 +3493,7 @@ How each host is served:
   2. Copy the zone IDs and certificate ARNs into `config.py`.
   3. `just deploy test`, `just integration test`; then `just deploy prod`, `just smoke prod`. (Each test run
      follows step 4 for that environment.)
-  4. Deploy the SPA again to test and to prod (as in Stage 18), after each `just deploy`, so
+  4. Deploy the SPA again to test and to prod (as in Stage 19), after each `just deploy`, so
      `config.json` gets the new `loginDomain`. Sign-in doesn't work in between. Decide whether prod
      should still send `noindex`.
   5. Update the Google and Facebook apps (test and prod) with the new redirect URL and, for
@@ -3402,7 +3541,7 @@ How each host is served:
 
 ---
 
-## Stage 20: Enable SPA offline use
+## Stage 21: Enable SPA offline use
 
 **Goal:** a user can go on working in the SPA without a network connection.
 
@@ -3445,20 +3584,20 @@ the assumption is given; confirm it, or change the plan. When a decision is made
 | # | Decision | Needed by | Current assumption / options | Notes |
 | --- | --- | --- | --- | --- |
 | DN-3 | **PDF-to-SVG library** (P-2) | End of Stage 13 (before Stage 14) | Poppler `pdftocairo -svg`. | Poppler is GPL; running it as a separate program inside a hosted-only service is the basis for accepting it. Confirm this with whoever owns licensing. Java or Rust options would change AD-4. |
-| DN-4 | **Domain names**: the prod domain, and a separate non-production domain for test (and later, if wanted, dev) | Stage 19 (register both before it starts) | Stages 1–18 use the CloudFront and Cognito default domains; Stage 19 adds `<domain>` for prod and `<nonprod-domain>` for test, as in its domain pattern. | Affects CORS origins, Cognito callback URLs, Google/Facebook redirect URLs, and SES (AD-27). Prod should open to users only after Stage 19, because the site origin changes. |
+| DN-4 | **Domain names**: the prod domain, and a separate non-production domain for test (and later, if wanted, dev) | Stage 20 (register both before it starts) | Stages 1–19 use the CloudFront and Cognito default domains; Stage 20 adds `<domain>` for prod and `<nonprod-domain>` for test, as in its domain pattern. | Affects CORS origins, Cognito callback URLs, Google/Facebook redirect URLs, and SES (AD-27). Prod should open to users only after Stage 20, because the site origin changes. |
 | DN-10 | **Project name rules** and **maximum projects per user** | Stage 9 | 1–100 characters, any printable characters; no project limit. | A limit keeps `projects.json` small and fast to rewrite. |
 | DN-11 | **JSON data file names and schemas** | Stage 11 | Accept any JSON object up to 1 MB until schemas are supplied. | Must come from the front-end team. Without schemas the API checks only size and JSON syntax. |
 | DN-12 | **Average SVG size** (open question) | End of Stage 13 | Measured in Stage 13. | Decides SVG storage and download costs, and whether AD-13 browser caching is enough. |
-| DN-13 | **Lambda memory sizes** (P-4) | Stage 17 | 2 GB processing, 512 MB API, 256 MB failure handler. | Set from Power Tuning results. |
-| DN-14 | **Reserved concurrency** for dev and test | Stage 17 | e.g. 10 per Lambda in dev and test. | Protects prod in the shared account (AD-14). Too low a value makes integration tests slow or flaky. |
-| DN-15 | **Cost targets**, **budget alert amount** and **alarm recipients** | Stage 17 | None yet. | Cost targets are an open question in the requirements. |
-| DN-16 | **Log retention** periods | Stage 1 (review in Stage 17) | 30 days in dev and test, 1 year in prod; applied to the API log groups from Stage 1. | May be driven by compliance needs (DN-18). |
-| DN-17 | **Availability targets, backup and retention** beyond 30-day S3 versioning and the users table's point-in-time recovery | Stage 18 | 30-day S3 versioning, and point-in-time recovery of the users table (Stage 6; up to 35 days, the default); no cross-region copy; no Cognito backup. | Cognito user pools can't be restored from a backup, so losing the prod pool means users must sign up again. `RETAIN` and deletion protection lower that risk. |
+| DN-13 | **Lambda memory sizes** (P-4) | Stage 18 | 2 GB processing, 512 MB API, 256 MB failure handler. | Set from Power Tuning results. |
+| DN-14 | **Reserved concurrency** for dev and test | Stage 18 | e.g. 10 per Lambda in dev and test. | Protects prod in the shared account (AD-14). Too low a value makes integration tests slow or flaky. |
+| DN-15 | **Cost targets**, **budget alert amount** and **alarm recipients** | Stage 18 | None yet. | Cost targets are an open question in the requirements. |
+| DN-16 | **Log retention** periods | Stage 1 (review in Stage 18) | 30 days in dev and test, 1 year in prod; applied to the API log groups from Stage 1. | May be driven by compliance needs (DN-18). |
+| DN-17 | **Availability targets, backup and retention** beyond 30-day S3 versioning and the users table's point-in-time recovery | Stage 19 | 30-day S3 versioning, and point-in-time recovery of the users table (Stage 6; up to 35 days, the default); no cross-region copy; no Cognito backup. | Cognito user pools can't be restored from a backup, so losing the prod pool means users must sign up again. `RETAIN` and deletion protection lower that risk. |
 | DN-18 | **Compliance**: GDPR data export, account deletion, privacy notice | Before prod launch | Not built. | Account deletion would delete the Cognito user, everything under `users/{sub}/`, the user's records in the users table and any approval of their address (Stage 6). That's a new API route and stage. |
-| DN-19 | **Release process for the server side**: manual `just deploy` or a CI/CD pipeline, and how changes are promoted dev → test → prod. (The SPA has a pipeline from Stage 7; see DN-27.) | Stage 18 | Manual deploys from a developer machine. | A pipeline would run the infra and unit tests on every change and the integration suite before promotion. It would need far wider AWS permissions than the SPA's. |
+| DN-19 | **Release process for the server side**: manual `just deploy` or a CI/CD pipeline, and how changes are promoted dev → test → prod. (The SPA has a pipeline from Stage 7; see DN-27.) | Stage 19 | Manual deploys from a developer machine. | A pipeline would run the infra and unit tests on every change and the integration suite before promotion. It would need far wider AWS permissions than the SPA's. |
 | DN-24 | **Prod access at launch**: invitation-only or open to anyone who signs up | Before prod launch | Invitation-only, with users approved by the administrator (Stage 6). | If many people are added, or by people without AWS access, an admin page would replace the script. |
 | DN-25 | **Lifetime of upload and download links** (presigned URLs) | Stage 12 | Upload: not set. Download: 5 minutes (AD-9, Stage 16). | Links already issued still work after a user is removed, so AZ-4 needs them to expire within minutes. The upload link must last long enough for a user on a slow connection to send a 20 MB PDF. |
-| DN-27 | **SPA releases to test and prod**: what starts them, and who approves prod | Stage 18 | test: by the pipeline, run by hand, promoting a build already deployed to dev. prod: by hand, with `just upload-site prod`. | On the Free plan a prod role would let anyone who can push to the SPA's `main` deploy to prod (AD-36). The Team plan could enforce approval on `main`, so two people agree to everything released from it. Required reviewers on an environment need a public repository on Free, Pro and Team. Reconsider before launch. |
+| DN-27 | **SPA releases to test and prod**: what starts them, and who approves prod | Stage 19 | test: by the pipeline, run by hand, promoting a build already deployed to dev. prod: by hand, with `just upload-site prod`. | On the Free plan a prod role would let anyone who can push to the SPA's `main` deploy to prod (AD-36). The Team plan could enforce approval on `main`, so two people agree to everything released from it. Required reviewers on an environment need a public repository on Free, Pro and Team. Reconsider before launch. |
 
 ---
 

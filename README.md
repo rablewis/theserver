@@ -31,13 +31,13 @@ deployed to the **dev** environment: the API skeleton, site hosting, the data bu
 accounts, API authentication and authorisation, a pipeline that deploys the real SPA to dev, and sign-in
 and API calls in the SPA.
 
-- **Deferred:** Google and Facebook sign-in (Stages 4.1 and 4.2), to be done by Stage 18.
+- **Deferred:** Google and Facebook sign-in (Stages 4.1 and 4.2), to be done by Stage 19.
 - **Done:** Stage 8.1, a spike that confirmed CloudFront's signed cookies behave as AD-39 assumes;
   Stage 8.2 (2026-12-09), a sign-in page that gets the signed cookies for approved users; and
   Stage 8.3 (2026-12-09), which closes the site to everyone without the cookies, so that only
   approved users can download the SPA (AD-39).
 - **Next:** Stage 9, projects.
-- **test and prod** are set up in Stage 18.
+- **test and prod** are set up in Stage 19.
 
 Each stage in the plan shows its own status. Questions that are still open are listed in
 [`high-level-requirements.md`](high-level-requirements.md#5-open-questions) and in the plan's
