@@ -32,7 +32,7 @@ accounts, API authentication and authorisation, a pipeline that deploys the real
 and API calls in the SPA, projects in the API, each user's saved work kept apart in the browser, and
 saving a project's data files through the API.
 
-- **Deferred:** Google and Facebook sign-in (Stages 4.1 and 4.2), to be done by Stage 21.
+- **Deferred:** Google and Facebook sign-in (Stages 4.1 and 4.2), to be done by Stage 22.
 - **Done:** Stage 8.1, a spike that confirmed CloudFront's signed cookies behave as AD-39 assumes;
   Stage 8.2 (2026-12-09), a sign-in page that gets the signed cookies for approved users;
   Stage 8.3 (2026-12-09), which closes the site to everyone without the cookies, so that only
@@ -41,7 +41,7 @@ saving a project's data files through the API.
   each user's saved work in the browser apart; and Stage 11 (2026-12-10), which saves and returns a
   project's JSON data files through the API.
 - **Next:** Stage 12, uploading PDFs.
-- **test and prod** are set up in Stage 21.
+- **test and prod** are set up in Stage 22.
 
 Each stage in the plan shows its own status. Questions that are still open are listed in
 [`high-level-requirements.md`](high-level-requirements.md#5-open-questions) and in the plan's

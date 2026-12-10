@@ -147,7 +147,7 @@ starting a function: a start that takes longer is tried again inside the 90 seco
 - **Late events:** AWS gives no maximum for event delivery. It is usually seconds, but "can sometimes
   take a minute or longer", and an event also waits if the Lambda is throttled. If delivery takes more
   than its allowance, a long run can miss the 2 minutes. No Lambda timeout can prevent that, so the
-  total time is logged, with an alarm (Stage 20).
+  total time is logged, with an alarm (Stage 21).
 - **Web app:** polls `GET /v1/projects/{id}` (e.g. every 3 seconds) until the status is
   `ready` or `failed`. If neither arrives within about 3 minutes, it stops polling and tells
   the user generation failed.

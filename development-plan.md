@@ -6,9 +6,9 @@ done. It implements [`high-level-requirements.md`](high-level-requirements.md) a
 decisions in [`architecture/decisions.md`](architecture/decisions.md).
 
 Each stage is deployed to **dev** and its tests pass there before the next stage starts, except
-Stages 4.1 and 4.2 (Google and Facebook sign-in), which are deferred and must be done by Stage 21,
+Stages 4.1 and 4.2 (Google and Facebook sign-in), which are deferred and must be done by Stage 22,
 and Stage 8.1, a spike that leaves nothing deployed and has no automated tests.
-The **test** and **prod** environments are set up in Stage 21 (AD-14: all three live in one
+The **test** and **prod** environments are set up in Stage 22 (AD-14: all three live in one
 AWS account).
 
 Decisions that must still be made, and the stage each one blocks, are listed in
@@ -24,7 +24,7 @@ Decisions that must still be made, and the stage each one blocks, are listed in
   `infra/takeoff_infra/config.py` and checked by tests.
 - **AWS account:** `303770518256`, shared by dev, test and prod (AD-14). Set in
   `infra/takeoff_infra/config.py` and checked by tests.
-- **Domain:** until Stage 22, each environment uses its CloudFront default
+- **Domain:** until Stage 23, each environment uses its CloudFront default
   domain (`https://dxxxx.cloudfront.net`) and its Cognito managed-login prefix domain.
 - **Front end:** the SPA lives in another repository, on GitHub. Until Stage 7 the site is a
   placeholder page. Stage 7 adds a GitHub Actions pipeline that deploys the SPA to dev, and Stage 8 adds
@@ -45,13 +45,13 @@ justfile                          # project commands (just): setup, check, deplo
 infra/
   app.py                          # CDK app: builds the stacks for one environment (-c env=dev|test|prod)
   access_app.py                   # CDK app for the account-wide Takeoff-access stack (takeoff-admin only)
-  domain_app.py                   # CDK app for the account-wide Takeoff-domain stack in us-east-1 (takeoff-admin only, Stage 22)
+  domain_app.py                   # CDK app for the account-wide Takeoff-domain stack in us-east-1 (takeoff-admin only, Stage 23)
   cdk.json
   site_keys/                      # <env>.pem: public keys for the site's signed cookies (Stage 8.2)
   takeoff_infra/
     config.py                     # per-environment settings
     access.py                     # IAM managed policies only: Takeoff-cf-exec, Takeoff-boundary, takeoff-devops's policies
-    domain.py                     # hosted zones, CAA records and us-east-1 certificates (Stage 22)
+    domain.py                     # hosted zones, CAA records and us-east-1 certificates (Stage 23)
     stacks/
       site.py                     # S3 site bucket + CloudFront
       data.py                     # S3 data bucket
@@ -106,7 +106,7 @@ Rules:
 - Tests sign in through a **test-only app client** with `ADMIN_USER_PASSWORD_AUTH`. That
   client exists in dev and test only.
 - `conftest.py` **refuses to run the integration suite with `--env prod`**. Prod has its own
-  non-destructive smoke tests (`tests/smoke/`, Stage 21).
+  non-destructive smoke tests (`tests/smoke/`, Stage 22).
 - **UK residency (NF-6)** is checked at every stage: an infra test fails if any stack is not
   pinned to `eu-west-2`, or if any template names another region (in an ARN, a replication
   rule or a cross-region reference), apart from the global services allowed by AD-22.
@@ -815,7 +815,7 @@ holds the accounts and sends the emails, and all its settings are in
    it confirms the account and marks the address as verified.
 3. The user signs in with the email address and password. *Forgot password* emails a reset code.
 
-The same set-up applies to test and prod (Stage 21); Stage 22 changes the sender to SES (AD-27).
+The same set-up applies to test and prod (Stage 22); Stage 23 changes the sender to SES (AD-27).
 
 **Python files**
 
@@ -827,7 +827,7 @@ The same set-up applies to test and prod (Stage 21); Stage 22 changes the sender
     - **Self sign-up on** (`self_sign_up_enabled=True`; CDK's default is off, which would
       break AU-4), with email addresses auto-verified (`auto_verify=AutoVerifiedAttrs(email=True)`).
     - **Email** from Cognito's default sender (`UserPoolEmail.with_cognito()`) in every
-      environment until Stage 22 (AD-27). Email addresses are verified with a **code**
+      environment until Stage 23 (AD-27). Email addresses are verified with a **code**
       (`VerificationEmailStyle.CODE`), and password reset is by email only
       (`AccountRecovery.EMAIL_ONLY`). The default sender allows about 50 emails a day for the
       whole account, so manual sign-up tests should use only a few addresses.
@@ -894,7 +894,7 @@ The same set-up applies to test and prod (Stage 21); Stage 22 changes the sender
       (`StringEquals aws:ResourceTag/takeoff:env prod`), so tests and scripts can't create,
       sign in as or delete prod users, or list them (their email addresses and names are
       personal data). Pool ARNs contain a random ID, so they can't be told apart by name.
-      Stage 21's smoke tests show the deny works on the real prod pool;
+      Stage 22's smoke tests show the deny works on the real prod pool;
     - for `set_idp_secrets.py` (Stage 4.1), on `arn:aws:secretsmanager:eu-west-2:303770518256:secret:takeoff/*`:
       `secretsmanager:CreateSecret`, `secretsmanager:PutSecretValue` and
       `secretsmanager:DescribeSecret`. Not `GetSecretValue`: `takeoff-devops` can write the
@@ -951,7 +951,7 @@ In this order:
    to attach.
 3. `takeoff-devops`: `just deploy dev` creates the `Takeoff-dev-Auth` stack: the User Pool
    (Essentials feature plan), its domain and managed login branding and the two app clients.
-   No SES until Stage 22 (AD-27).
+   No SES until Stage 23 (AD-27).
 4. `just upload-site dev site_placeholder`, so `config.json` gets the sign-in settings and the
    placeholder gets its sign-in.
 5. `just integration dev`.
@@ -1053,7 +1053,7 @@ The redirect URI is Cognito's, not the SPA's `/auth/callback`: Google returns th
 Cognito, which then returns them to the SPA.
 
 1. **Create the project** `Take-off non-prod`, and add a second admin under *IAM & Admin > IAM*
-   (role Owner). The `Take-off` prod project is created in Stage 21.
+   (role Owner). The `Take-off` prod project is created in Stage 22.
 2. **Register the app:** open *Google Auth Platform* in that project and choose *Get started*.
    Enter the app name, the user support email and a contact email, and choose the audience
    *External*.
@@ -1084,7 +1084,7 @@ Until then Google shows `redirect_uri_mismatch`.
   reads a reference only when the resource it is in changes, so a reference to "the current
   version" would leave Cognito with the old secret after a rotation. A new version ID changes
   the template, so the next deploy updates the provider. An environment with no entry yet (test
-  and prod before Stage 21) still synthesises, with a placeholder version, but `deploy.py`
+  and prod before Stage 22) still synthesises, with a placeholder version, but `deploy.py`
   refuses to deploy it. Cognito returns the client secret to anyone allowed
   `DescribeIdentityProvider`; `takeoff-devops` isn't given that action.
 - `scripts/ops/set_idp_secrets.py` and a `just set-idp-secrets <env> <provider>` recipe: stores
@@ -1156,7 +1156,7 @@ In this order:
   list isn't needed when an app requests only `openid`, `email` and `profile`, which is all
   Take-off requests, so the sign-in will probably succeed. If it does, the list doesn't keep the
   public out of dev and test. People who aren't approved in that environment
-  can sign in but can't use the API, which limits what that exposes. Before Stage 21, either
+  can sign in but can't use the API, which limits what that exposes. Before Stage 22, either
   accept that and correct AD-29, or restrict sign-in itself (for example with a pre sign-up
   Lambda trigger), and record the decision.
 
@@ -1185,7 +1185,7 @@ differ. Use these values:
 1. **Create the prod app** `Take-off`: choose *Create App*, enter the name and a contact email,
    and pick the use case *Authenticate and request data from users with Facebook Login*. Choose
    the organisation's business portfolio if it has one. Leave the app in Development mode; Live
-   mode, business verification and app review are Stage 21 tasks. Add a second admin under the
+   mode, business verification and app review are Stage 22 tasks. Add a second admin under the
    app's roles (in Business Manager if the app is connected to a portfolio).
 2. **Create the dev test app:** in the prod app's dashboard, open the app selection menu at the
    top left, choose *Create Test App* and name it `Take-off dev`. It copies the prod app's
@@ -1406,7 +1406,7 @@ This comes before Stage 9, so that no route that reads or writes user data exist
 
 **Before this stage:** Stage 5 is deployed to dev. Stages 4.1 and 4.2 aren't needed. `takeoff-admin` is
 available for step 2. The administrator has nothing to do for dev; their own permissions on prod's
-table (below) are needed by Stage 21. Tell the front-end team what a refused user sees (below): the
+table (below) are needed by Stage 22. Tell the front-end team what a refused user sees (below): the
 403 and 503 responses, and that neither may send the user back to sign-in.
 
 **The table.** One per environment, `takeoff-<env>-users`, with string keys `pk` and `sk`:
@@ -1710,7 +1710,7 @@ This stage changes how the SPA is built and hosted, not what it does. Stage 8 co
 and the API.
 
 **Scope.** The pipeline deploys the SPA only, and only to dev (AD-36). How the SPA reaches test and
-prod is decided for Stage 21 (DN-27). The server side is still deployed with `just deploy` (DN-19).
+prod is decided for Stage 22 (DN-27). The server side is still deployed with `just deploy` (DN-19).
 
 **Until Stage 8 is done:**
 
@@ -1844,7 +1844,7 @@ No test user, token or other credential is put in GitHub.
     isn't set, so `_app/version.json` shows which commit is live. The service worker's cache name uses
     it too;
   - a new `src/routes/+layout.ts` with `export const ssr = false` (client-side rendering only);
-  - `src/app.html`: `<meta name="robots" content="noindex">`, as on the placeholder, until Stage 22.
+  - `src/app.html`: `<meta name="robots" content="noindex">`, as on the placeholder, until Stage 23.
     `robots.txt` stays as it is: crawlers must be able to read the page to see `noindex`;
   - the adapter, its fallback and the base path are already right.
 
@@ -1973,7 +1973,7 @@ checks pass. `site_placeholder/` was deleted in `take-off-backend` commit `79e28
 API already deployed: users sign in and out with Cognito (Stage 4), and the SPA calls the API with their
 access token (Stage 5) and handles users who aren't authorised (Stage 6).
 
-Stages 9 to 21 can then be tried in the real SPA as their API routes are added.
+Stages 9 to 22 can then be tried in the real SPA as their API routes are added.
 
 **Before this stage:** Stage 7 is done, so merging to the SPA's `main` deploys it to dev. No
 administrator, `just deploy-access` or `just deploy` is needed. Stages 4.1 and 4.2 aren't needed: managed
@@ -1982,9 +1982,9 @@ login shows the Google and Facebook buttons once they are switched on.
 The manual checks need two email accounts in dev's User Pool: one approved with `just allow-user dev
 <email>`, and one that isn't approved. Each tester signs in in their own browser profile.
 
-**Working offline is not possible from this stage until Stage 23 (AD-38).** Since Stage 7 the SPA
+**Working offline is not possible from this stage until Stage 24 (AD-38).** Since Stage 7 the SPA
 has worked offline, but from this stage it needs the network to start and to stay signed in. This is
-accepted; Stage 23 explains why and brings offline use back.
+accepted; Stage 24 explains why and brings offline use back.
 
 **The SPA repository** (checked again on 2026-12-03, at `main` commit `2d49e6f`; Stage 7 has the full
 review):
@@ -2139,7 +2139,7 @@ In this order:
     again.
   - Leave the app open for more than an hour, then use it: it refreshes and the call succeeds.
 - The SPA's existing features still work for a signed-in user (the list in Stage 7's checks, apart
-  from working offline, which waits for Stage 23).
+  from working offline, which waits for Stage 24).
 
 ---
 
@@ -2490,7 +2490,7 @@ In this order:
 - `npm run dev`, with `config.json` from `just site-config dev`: sign-in through
   `http://localhost:5173/signin` works.
 - The SPA's existing features still work for a signed-in user (the list in Stage 7's checks, apart
-  from working offline, which waits for Stage 23).
+  from working offline, which waits for Stage 24).
 
 ---
 
@@ -2655,7 +2655,7 @@ In this order:
 - A new tab opened on a deep link while signed in elsewhere goes through sign-in, usually without
   asking again, and reaches that page.
 - The SPA's existing features still work for a signed-in user (the list in Stage 7's checks, apart
-  from working offline, which waits for Stage 23).
+  from working offline, which waits for Stage 24).
 
 ---
 
@@ -2847,7 +2847,7 @@ In this order:
 - Two tabs, signed in as A and B (sign in as A in one tab, then in a second tab sign out and sign in as
   B; the first tab keeps A's tokens): each shows only its own user's work.
 - The SPA's existing features still work for a signed-in user (the list in Stage 7's checks, apart
-  from working offline, which waits for Stage 23).
+  from working offline, which waits for Stage 24).
 
 ---
 
@@ -2862,7 +2862,7 @@ In this order:
 **Python files**
 
 - `lambdas/api/data_files.py`: `GET` and `PUT /v1/projects/{id}/data/{name}`.
-  - The allowed names are those with a schema: `takeoff` and `quote` (the files Stage 19 uses). Any
+  - The allowed names are those with a schema: `takeoff` and `quote` (the files Stage 20 uses). Any
     other name, including one such as `../x`, gives 400.
   - A body over 1 MB (1,048,576 bytes) gives 413. A body that isn't JSON, or isn't a JSON object,
     gives 400.
@@ -2963,11 +2963,17 @@ between Poppler versions.
 **Manual / sanity checks**
 
 - Visually compare SVG output with the original PDFs for the real sample drawings.
+- Legend reading: from Stage 17 the SPA reads legends from the SVG instead of the PDF, so check
+  it now. For each real sample drawing with a legend, read the legend in the current SPA (pdf.js)
+  and note the labels. Then draw the same region of that page's SVG at 288 DPI in a browser, as
+  the SPA will, and read it with Tesseract.js using the SPA's settings. The labels should be as
+  good: no more misread or missing labels. If small text comes out worse, try the renderer's
+  options before moving on, because Stage 17 depends on it.
 - Compare the time for 20 pages with the 80 seconds the Lambda has in Stage 14 (an average of 4
   seconds a page, including reading the PDF and saving the images). A developer machine may be faster
   than the Lambda, so a result near the limit is a warning.
-- Record the results (quality, time per page, average SVG size) in `decisions.md`, and move
-  P-2 to a confirmed decision or to the fallback.
+- Record the results (quality, legend reading, time per page, average SVG size) in
+  `decisions.md`, and move P-2 to a confirmed decision or to the fallback.
 
 ---
 
@@ -2990,7 +2996,7 @@ cover the whole system, not just the Lambda:
 - The estimates are for planning and haven't been measured. The manual checks below measure them.
 - **Event delivery:** AWS says notifications usually arrive in seconds but "can sometimes take a minute
   or longer", and gives no maximum. If delivery takes more than its allowance, a long run can miss NF-4,
-  whatever the timeout is. The total time is logged, and Stage 20 adds an alarm.
+  whatever the timeout is. The total time is logged, and Stage 21 adds an alarm.
 - **Cold start:** Lambda limits starting a function (its *init* phase) to 10 seconds, and the function's
   timeout doesn't include it. A start that takes longer is tried again inside the 90 seconds.
 - **The run:** the handler stops when **10 seconds** are left before the timeout, to delete the images
@@ -3166,7 +3172,8 @@ has read and write access to the SPA repository.
   `{sub}/{projectId}/{fileId}/{n}`, through the storage module, and read only for the signed-in
   user's `sub`. They are kept across sign-out (Stage 8.3 already keeps this cache), removed when the
   project is deleted, and the oldest are removed if the browser runs short of space.
-- **Reading a legend.** The selected region of the page's SVG is drawn onto a canvas at the same 288
+- **Reading a legend** (until Stage 18 moves it to the server). The selected region of the page's
+  SVG is drawn onto a canvas at the same 288
   DPI as now, and given to Tesseract.js as before.
 - **Drafts.** A draft is keyed by project and file ID instead of the file's name, size and date, and
   no longer holds the PDF's bytes. Its markup is still kept only in the browser.
@@ -3188,8 +3195,9 @@ has read and write access to the SPA repository.
   server.
 
 **What this doesn't do.** The markup (legend, marks, measurements, areas, annotations and the Quote)
-is still kept only in the browser: Stage 19 saves it to the server as the project's JSON data files
-(Stage 11's API). Working offline still waits for Stage 23.
+is still kept only in the browser: Stage 20 saves it to the server as the project's JSON data files
+(Stage 11's API). Legend scanning still runs in the browser until Stage 18. Working offline still
+waits for Stage 24.
 
 **SPA changes** (in the SPA repository)
 
@@ -3248,11 +3256,131 @@ In this order:
 - Export the marked-up PDF, and open it.
 - Sign in as another user in the same browser: they don't see the first user's projects or images.
 - The SPA's existing features still work for a signed-in user (the list in Stage 7's checks, apart
-  from working offline, which waits for Stage 23).
+  from working offline, which waits for Stage 24).
 
 ---
 
-## Stage 18: Update end-to-end tests
+## Stage 18: Move legend scanning to server
+
+**Status: not started.**
+
+**Goal:** legend scanning, which reads each legend item's name and cuts out its symbol, runs on the
+server from the uploaded PDF instead of in the browser. The OCR code and Tesseract.js are removed
+from the SPA.
+
+**Before this stage:** Stage 17 is complete: every drawing is an uploaded PDF in a project, so the
+server has the PDF the user is marking up.
+
+**How a scan works now** (SPA `main` at commit `ecf7177`; check it again in step 1):
+
+- The user draws one or more boxes round the legend, and moves each box's split line between the
+  symbol column on the left and the names on the right. They can also adjust the rows.
+- For each box, pdf.js draws the names column at 288 DPI and Tesseract.js reads it, with page
+  segmentation mode 6, in the browser (`src/lib/legend/ocr.ts`). Each line is cleaned of symbol
+  artefacts, short and number-only lines are dropped, and repeated names are removed.
+- The symbol column is divided into one row per name, unless the user adjusted the rows, and each
+  row's symbol is cut from the page's canvas as a PNG data URL (`symbolDataUrl`), saved in the legend
+  item.
+- The SPA then numbers repeated names, matches each name to an item type, and works out which
+  existing items a re-scan keeps, warning before any count marks are deleted (`src/lib/legend/rescan.ts`).
+- Tesseract.js downloads its code and language data from `cdn.jsdelivr.net`: the SPA's only outside
+  network use.
+
+**How it works after this stage**
+
+- **One API call per scan.** `POST /v1/projects/{id}/files/{fileId}/legend-scan` takes the page
+  number and, for each box, its rectangle, split line and any adjusted rows, in PDF points (the SPA
+  divides its canvas pixels by 4). It returns, for each box, its rows in order, each with its name,
+  its row rectangle and its symbol.
+- **On the server:** Poppler renders the names column straight from the uploaded PDF at 288 DPI
+  (`pdftocairo -png -r 288` with a crop), as pdf.js does now, so the result doesn't depend on the SVG
+  images. Tesseract (the same engine as Tesseract.js, with English data and page segmentation mode 6)
+  reads it. The line cleaning, row division and symbol cutting are moved to Python with the same
+  rules, and their SPA unit test cases move with them.
+- **A separate Lambda.** Tesseract and Poppler are programs, so they run in a new container-image
+  Lambda (`legend`), like the processing Lambda, not in the API Lambda's zip. The route goes to it
+  through the same API and JWT authoriser, and it makes the same checks as the API's other routes:
+  an approved user, and a project and file of their own (404 otherwise). A file whose status isn't
+  `ready` gives 409. Too many boxes, or a box outside the page, gives 400.
+- **The call waits for the result.** A scan reads a few small regions, so it should take a few
+  seconds. API Gateway allows 30 seconds, so the Lambda's timeout is 25 seconds. If scans are
+  measured to take too long, the scan runs in the background with a status file instead, like the
+  images (DN-29).
+- **Symbols** are saved as PNG files in the project's folder, and the API returns a short-lived link
+  to each (as for images, Stage 16). The SPA downloads each once and keeps it in the browser (AD-13).
+  Legend items refer to their symbol by name, so the markup stays small enough for Stage 20's 1 MB
+  data files (DN-29).
+- **What stays in the SPA:** drawing the boxes, the split line and adjusting rows; numbering repeated
+  names, matching item types; and the re-scan plan and its warning. A failed scan shows an error and
+  changes nothing.
+
+**S3 layout:** `users/{sub}/projects/{projectId}/legend/{fileId}/{page}-{box}-{row}.png`, written only
+by the `legend` Lambda. A new scan of the same page replaces that page's symbols. Add it to
+`architecture/data-design.md`.
+
+**Python files** (in `take-off-backend`)
+
+- `lambdas/legend/handler.py`: the route; checks the caller, project, file and request; renders,
+  reads and cuts; saves the symbols and returns the rows with their links.
+- `lambdas/legend/ocr.py`: runs Tesseract on a PNG and cleans its lines (moved from the SPA's
+  `cleanLegendLine` and its filters).
+- `lambdas/legend/rows.py`: divides a box's symbol column into rows, or uses the user's rows.
+- `lambdas/processing/render.py`: gains `render_region_png(pdf_path, page, rect, dpi, timeout)`.
+- The container image adds `tesseract-ocr` and its English data. Note their versions with the results.
+
+**AWS resources:** the `legend` Lambda (container image), its log group, and the route
+`POST /v1/projects/{id}/files/{fileId}/legend-scan`. Its role reads the user's PDFs and status files
+and writes under `legend/`. The `Takeoff-devops-scripts` policy may need changes for the new Lambda;
+if so, `just deploy-access` as `takeoff-admin`.
+
+**SPA changes** (in the SPA repository)
+
+- *Scan legend* sends the boxes to the API and makes legend items from the rows it returns. The SVG
+  drawing for OCR from Stage 17 and `cropCanvasToDataUrl` for symbols are removed.
+- `src/lib/legend/ocr.ts` and the `tesseract.js` dependency are removed. The SPA no longer uses
+  `cdn.jsdelivr.net`.
+- A legend item's symbol is shown from its downloaded PNG. Items saved before this stage, with a
+  `symbolDataUrl`, still show it; a re-scan replaces them as now.
+
+**In this order:**
+
+1. Check "How a scan works now" against the SPA's `main`, and decide DN-29. Agree this stage before
+   any code is written.
+2. In `take-off-backend`: the `legend` Lambda, its route and permissions, with their tests. You run
+   `just check`, `just deploy dev` and `just integration dev`.
+3. In the SPA repository, on a branch: call the API, show symbols from their links, and remove the OCR
+   code and Tesseract.js, with their tests. Open a pull request; merge it when `check` passes, which
+   deploys the SPA to dev.
+4. The manual / sanity checks below.
+
+**Automated tests**
+
+- Unit (`take-off-backend`): the line cleaning gives the same results as the SPA's test cases;
+  rows are divided as in the SPA, and adjusted rows are used as given; points are converted to
+  pixels at 288 DPI; a missing or another user's project or file gives 404; a file that isn't
+  `ready` gives 409; too many boxes or a box outside the page gives 400.
+- Infra: the `legend` Lambda is a container image with a 25-second timeout; the route uses the JWT
+  authoriser; the role can write only under `legend/`.
+- Integration (`tests/integration/test_legend_scan.py`), with a fixture PDF that has a known legend:
+  - The scan returns the fixture's names in order, and a PNG symbol for each row.
+  - The second test user gets 404 for the first user's file.
+  - A scan finishes within 25 seconds, and its time is logged.
+- SPA unit: *Scan legend* sends the boxes in PDF points and makes items from the reply; an API error
+  shows the scan error and changes nothing; no code imports `tesseract.js`, and `package.json`
+  doesn't list it.
+
+**Manual / sanity checks**
+
+- For each real sample drawing with a legend, scan it on dev and compare the names with those the SPA
+  read before this stage (Stage 13's legend check): they are as good.
+- Note the time of a scan of one box and of several.
+- The browser's network panel shows no request to `cdn.jsdelivr.net`.
+- A re-scan keeps unchanged items and their count marks, and warns before deleting any.
+- Legend items saved before this stage still show their symbols.
+
+---
+
+## Stage 19: Update end-to-end tests
 
 **Status: not started.**
 
@@ -3264,11 +3392,12 @@ run in GitHub Actions on every pull request.
 | Stage | What changed for the tests |
 | --- | --- |
 | 7 | `e2e-tests.yml` is switched off (disabled in the repository's Actions settings): the tests run only locally, against `npm run dev` |
-| 8 | Every page needs a signed-in, approved user: the app loads `/config.json`, needs tokens in `sessionStorage`, and asks the API (`GET /v1/projects`) before it shows any page. Working offline is switched off until Stage 23 |
+| 8 | Every page needs a signed-in, approved user: the app loads `/config.json`, needs tokens in `sessionStorage`, and asks the API (`GET /v1/projects`) before it shows any page. Working offline is switched off until Stage 24 |
 | 8.2 | A tab without tokens goes to the sign-in page at `/signin`, which signs in with Cognito, comes back to `/signin`, and gets the site's cookies from `POST /v1/site-cookies`. `npm run dev` serves the sign-in page through a Vite plugin |
 | 8.3 | The app renews the cookies while it is open; sign-out deletes them and the service worker; an account without access also loses the service worker |
 | 10 | Every `localStorage` key and IndexedDB database has the user's `sub` in its name, and old names are deleted at start-up |
 | 17 | *Upload PDF* creates a project and uploads the file to S3; the drawing is shown from SVG images that the server makes and the SPA downloads, once the PDF's status is `ready`. Drafts no longer hold the PDF |
+| 18 | *Scan legend* sends the legend boxes to the API, which returns each row's name and symbol; Tesseract.js is gone |
 
 So `01-loading.test.ts` checks that the workspace is "reachable without signing in", and every other
 test that opens a page reaches only the sign-in page, or the error page when there is no
@@ -3301,6 +3430,8 @@ nothing to do. Claude has read and write access to the SPA repository.
     (or `failed` when a test asks); and image download links that serve the fixture's SVGs. Each
     generated test PDF has matching SVGs, one per page with the same size and content, written by
     `global-setup.ts` beside the PDFs, so no test needs the server's renderer;
+  - legend scans (Stage 18): the scan route returns fixed names and symbols for each test PDF's
+    legend, so no test needs the server's OCR;
   - a **signed-in** page by default: the fixture signs in once through the sign-in page, as a user
     would, then the test goes to the page it wants. Tests that need to start signed out ask for that.
   - service workers are blocked (`serviceWorkers: 'block'`), apart from the tests that are about the
@@ -3308,8 +3439,8 @@ nothing to do. Claude has read and write access to the SPA repository.
 - **Browser storage.** Tests that put saved work in place first, or read what was saved, use helpers
   that name keys and databases the way the app's storage module does (Stage 10), for the fixture's
   `sub`, instead of the old names.
-- **Working offline** waits for Stage 23. Tests in `14-offline.test.ts` that need it are marked
-  `test.fixme`, with a comment naming Stage 23, rather than deleted. The online/offline banner tests
+- **Working offline** waits for Stage 24. Tests in `14-offline.test.ts` that need it are marked
+  `test.fixme`, with a comment naming Stage 24, rather than deleted. The online/offline banner tests
   stay.
 - **In GitHub Actions.** `e2e-tests.yml` runs the suite on every pull request (and by hand, with
   `workflow_dispatch`), as it did before Stage 7, against `npm run dev` on the runner:
@@ -3339,6 +3470,7 @@ nothing to do. Claude has read and write access to the SPA repository.
   helpers start from a signed-in page, and `loadPdf` waits for the page drawn from the SVGs instead of
   the rendered canvas; the storage helpers.
 - `tests/e2e/global-setup.ts`: also writes each test PDF's SVGs.
+- `06-legend.test.ts`: scans use the stubbed scan route instead of Tesseract.js in the browser.
 - Every `tests/e2e/*.test.ts` imports `test` and `expect` from the fixture.
 - `01-loading.test.ts`: *Main workspace is reachable without signing in* is replaced by sign-in
   tests (below). Its other tests use the storage helpers.
@@ -3403,7 +3535,7 @@ request)
 
 ---
 
-## Stage 19: Store all project data on the server
+## Stage 20: Store all project data on the server
 
 **Status: not started.**
 
@@ -3412,7 +3544,7 @@ prices and the Quote) is saved on the server as the project's JSON data files, s
 there on any browser (AP-1, AP-2, DA-4). Some data may stay only in the browser, and some may be
 kept both on the server and in the browser: which is still to be decided (DN-28).
 
-**Before this stage:** Stage 18 is complete. Stage 11's API saves and returns a project's data files,
+**Before this stage:** Stage 19 is complete. Stage 11's API saves and returns a project's data files,
 and since Stage 17 the SPA's drafts are kept per project. Claude has read and write access to the
 SPA repository.
 
@@ -3422,7 +3554,7 @@ SPA repository.
   other devices.
 - **Server and browser:** the server's copy is the real one, and the browser keeps a copy too: to
   show it quickly, to keep changes that haven't been saved yet, or for working offline later
-  (Stage 23).
+  (Stage 24).
 - **Server only:** read from the server each time; the browser holds it only in memory.
 
 What the SPA keeps in the browser (from Stage 10's table, with Stage 17's changes; check it again in
@@ -3468,7 +3600,7 @@ Anything kept in the browser, either way, is still kept per user (Stage 10).
 - **Deleting a project** already deletes its data files (Stage 9), and the SPA removes its browser
   copy.
 
-**What this doesn't do.** Working offline still waits for Stage 23: the browser copy covers a short
+**What this doesn't do.** Working offline still waits for Stage 24: the browser copy covers a short
 loss of connection, not working offline. Data that stays in the browser isn't backed up.
 
 **SPA changes** (in the SPA repository)
@@ -3478,7 +3610,7 @@ loss of connection, not working offline. Data that stays in the browser isn't ba
 - The workspace, `/table` and `/annotation`: read and write project data through it, not
   `localStorage` or the draft directly; show when changes aren't saved.
 - Anything moved to the server under DN-28 for user-wide data (price lists, item types).
-- The end-to-end fixture (Stage 18): stubs the data file routes, kept in memory per test.
+- The end-to-end fixture (Stage 19): stubs the data file routes, kept in memory per test.
 - `docs/requirements.md` (Saving, and what is kept where) and `CLAUDE.md` (Persistence).
 
 **Python files** (in `take-off-backend`)
@@ -3524,11 +3656,11 @@ In this order:
   `If-Match` was chosen).
 - In S3, the project's data files match `data-design.md`, and earlier saves are kept as versions.
 - The SPA's existing features still work for a signed-in user (the list in Stage 7's checks, apart
-  from working offline, which waits for Stage 23).
+  from working offline, which waits for Stage 24).
 
 ---
 
-## Stage 20: Monitoring, limits and tuning
+## Stage 21: Monitoring, limits and tuning
 
 **Goal:** alarms report when something goes wrong, and limits stop the environments in the shared
 AWS account affecting each other (AD-14).
@@ -3551,7 +3683,7 @@ AWS account affecting each other (AD-14).
 - **Sign-up abuse (review before prod opens, from Stage 4).** Self sign-up is open, and
   Cognito's default sender allows about 50 emails a day for the whole account (AD-27), so a
   person or bot repeatedly signing up on any environment's login page could use up the
-  allowance and block sign-ups and password resets in every environment. SES (Stage 22) raises
+  allowance and block sign-ups and password resets in every environment. SES (Stage 23) raises
   the limit but doesn't stop the abuse. Decide whether prod needs AWS WAF on the User Pool
   (rate-based rules, regional, extra cost and `wafv2` permissions in `Takeoff-cf-exec`) or the
   Plus feature plan's threat protection (AD-26), and record the decision.
@@ -3583,7 +3715,7 @@ AWS account affecting each other (AD-14).
 
 ---
 
-## Stage 21: test and prod environments
+## Stage 22: test and prod environments
 
 **Goal:** the test and prod environments are set up alongside dev, each separate from the others
 (NF-5).
@@ -3608,7 +3740,7 @@ AWS account affecting each other (AD-14).
     `upload_site.py --ambient-credentials` stays refused for prod.
 - **Sign-ups in prod before launch (from Stage 8).** The SPA has a working sign-in and sign-up, so
   deploying it to prod lets anyone who finds the URL create a prod account before launch. Decide
-  whether to accept this until Stage 22, deleting any unexpected accounts before launch, or to deploy
+  whether to accept this until Stage 23, deleting any unexpected accounts before launch, or to deploy
   the SPA to prod only for the checks. Either way, Stage 6 means such accounts can't use the API
   unless their address is approved in prod.
 - **Authorised users (Stage 6).** After each environment's first deploy, approve its users: test's
@@ -3624,11 +3756,11 @@ AWS account affecting each other (AD-14).
 - `scripts/dev/smoke_test.py`: runs the right suite for an environment (integration for dev and
   test, smoke for prod).
 - `infra/takeoff_infra/config.py`: final settings for test and prod (retain policies, no test
-  client in prod). Custom domains and SES email come in Stage 22.
+  client in prod). Custom domains and SES email come in Stage 23.
 
 **AWS resources**
 
-- Every stack from Stages 1–20 deployed as `Takeoff-test-*` and `Takeoff-prod-*`, using
+- Every stack from Stages 1–21 deployed as `Takeoff-test-*` and `Takeoff-prod-*`, using
   `scripts/dev/deploy.py` (prod asks for confirmation).
 - Google and Facebook set-up for test and prod, following Stages 4.1 and 4.2 with each
   environment's own domain prefix (`pf-takeoff-test`, `pf-takeoff-prod`) and the AD-29 split:
@@ -3637,8 +3769,8 @@ AWS account affecting each other (AD-14).
   values with `just set-idp-secrets <env> <provider>`, commit the version IDs, then deploy.
 - The site's signing key for test and prod (Stage 8.2): `just set-site-key <env>` before each
   environment's first deploy (prod with its typed confirmation), and commit `infra/site_keys/<env>.pem`.
-- No SES yet: until Stage 22, prod uses Cognito's default email sender, which has a low daily
-  limit. Don't open prod to users before Stage 22 is done.
+- No SES yet: until Stage 23, prod uses Cognito's default email sender, which has a low daily
+  limit. Don't open prod to users before Stage 23 is done.
 
 **Automated tests**
 
@@ -3657,12 +3789,12 @@ AWS account affecting each other (AD-14).
 
 ---
 
-## Stage 22: Custom domain
+## Stage 23: Custom domain
 
 **Goal:** prod's site and sign-in pages use the project's own domain, and test uses a separate
 non-production domain, so every setting is tried there first (DN-4). dev keeps the default domains.
 
-Open prod to users **after** this stage, not after Stage 21. The site's origin changes here,
+Open prod to users **after** this stage, not after Stage 22. The site's origin changes here,
 and browsers keep sign-in state and the SVG cache (AD-13) per origin, so users who started on
 the `cloudfront.net` domain would lose both and would have to update their bookmarks.
 
@@ -3713,7 +3845,7 @@ What is deliberately left out, to keep the stage simple (AD-22):
   sign-in fails there, because Cognito's callback URLs and the API's CORS origins list only the
   custom domain.
 
-  **Possible later addition (after Stage 22):** a CloudFront Function on the distribution's
+  **Possible later addition (after Stage 23):** a CloudFront Function on the distribution's
   viewer requests could return a 301 from `www.<domain>` and from the `cloudfront.net` address
   to the SPA host, keeping the path and query string. It would be about 15 lines of
   JavaScript, deployed with the `Site` stack from `eu-west-2` (no `us-east-1` bootstrap, no
@@ -3797,7 +3929,7 @@ How each host is served:
   2. Copy the zone IDs and certificate ARNs into `config.py`.
   3. `just deploy test`, `just integration test`; then `just deploy prod`, `just smoke prod`. (Each test run
      follows step 4 for that environment.)
-  4. Deploy the SPA again to test and to prod (as in Stage 21), after each `just deploy`, so
+  4. Deploy the SPA again to test and to prod (as in Stage 22), after each `just deploy`, so
      `config.json` gets the new `loginDomain`. Sign-in doesn't work in between. Decide whether prod
      should still send `noindex`.
   5. Update the Google and Facebook apps (test and prod) with the new redirect URL and, for
@@ -3845,7 +3977,7 @@ How each host is served:
 
 ---
 
-## Stage 23: Enable SPA offline use
+## Stage 24: Enable SPA offline use
 
 **Goal:** a user can go on working in the SPA without a network connection.
 
@@ -3888,21 +4020,22 @@ the assumption is given; confirm it, or change the plan. When a decision is made
 | # | Decision | Needed by | Current assumption / options | Notes |
 | --- | --- | --- | --- | --- |
 | DN-3 | **PDF-to-SVG library** (P-2) | End of Stage 13 (before Stage 14) | Poppler `pdftocairo -svg`. | Poppler is GPL; running it as a separate program inside a hosted-only service is the basis for accepting it. Confirm this with whoever owns licensing. Java or Rust options would change AD-4. |
-| DN-4 | **Domain names**: the prod domain, and a separate non-production domain for test (and later, if wanted, dev) | Stage 22 (register both before it starts) | Stages 1–21 use the CloudFront and Cognito default domains; Stage 22 adds `<domain>` for prod and `<nonprod-domain>` for test, as in its domain pattern. | Affects CORS origins, Cognito callback URLs, Google/Facebook redirect URLs, and SES (AD-27). Prod should open to users only after Stage 22, because the site origin changes. |
+| DN-4 | **Domain names**: the prod domain, and a separate non-production domain for test (and later, if wanted, dev) | Stage 23 (register both before it starts) | Stages 1–22 use the CloudFront and Cognito default domains; Stage 23 adds `<domain>` for prod and `<nonprod-domain>` for test, as in its domain pattern. | Affects CORS origins, Cognito callback URLs, Google/Facebook redirect URLs, and SES (AD-27). Prod should open to users only after Stage 23, because the site origin changes. |
 | DN-10 | **Project name rules** and **maximum projects per user** | Stage 9 | 1–100 characters, any printable characters; no project limit. | A limit keeps `projects.json` small and fast to rewrite. |
 | DN-11 | **JSON data file names and schemas** | Stage 11 | Accept any JSON object up to 1 MB until schemas are supplied. | Must come from the front-end team. Without schemas the API checks only size and JSON syntax. |
 | DN-12 | **Average SVG size** (open question) | End of Stage 13 | Measured in Stage 13. | Decides SVG storage and download costs, and whether AD-13 browser caching is enough. |
-| DN-13 | **Lambda memory sizes** (P-4) | Stage 20 | 2 GB processing, 512 MB API, 256 MB failure handler. | Set from Power Tuning results. |
-| DN-14 | **Reserved concurrency** for dev and test | Stage 20 | e.g. 10 per Lambda in dev and test. | Protects prod in the shared account (AD-14). Too low a value makes integration tests slow or flaky. |
-| DN-15 | **Cost targets**, **budget alert amount** and **alarm recipients** | Stage 20 | None yet. | Cost targets are an open question in the requirements. |
-| DN-16 | **Log retention** periods | Stage 1 (review in Stage 20) | 30 days in dev and test, 1 year in prod; applied to the API log groups from Stage 1. | May be driven by compliance needs (DN-18). |
-| DN-17 | **Availability targets, backup and retention** beyond 30-day S3 versioning and the users table's point-in-time recovery | Stage 21 | 30-day S3 versioning, and point-in-time recovery of the users table (Stage 6; up to 35 days, the default); no cross-region copy; no Cognito backup. | Cognito user pools can't be restored from a backup, so losing the prod pool means users must sign up again. `RETAIN` and deletion protection lower that risk. |
+| DN-13 | **Lambda memory sizes** (P-4) | Stage 21 | 2 GB processing, 512 MB API, 256 MB failure handler. | Set from Power Tuning results. |
+| DN-14 | **Reserved concurrency** for dev and test | Stage 21 | e.g. 10 per Lambda in dev and test. | Protects prod in the shared account (AD-14). Too low a value makes integration tests slow or flaky. |
+| DN-15 | **Cost targets**, **budget alert amount** and **alarm recipients** | Stage 21 | None yet. | Cost targets are an open question in the requirements. |
+| DN-16 | **Log retention** periods | Stage 1 (review in Stage 21) | 30 days in dev and test, 1 year in prod; applied to the API log groups from Stage 1. | May be driven by compliance needs (DN-18). |
+| DN-17 | **Availability targets, backup and retention** beyond 30-day S3 versioning and the users table's point-in-time recovery | Stage 22 | 30-day S3 versioning, and point-in-time recovery of the users table (Stage 6; up to 35 days, the default); no cross-region copy; no Cognito backup. | Cognito user pools can't be restored from a backup, so losing the prod pool means users must sign up again. `RETAIN` and deletion protection lower that risk. |
 | DN-18 | **Compliance**: GDPR data export, account deletion, privacy notice | Before prod launch | Not built. | Account deletion would delete the Cognito user, everything under `users/{sub}/`, the user's records in the users table and any approval of their address (Stage 6). That's a new API route and stage. |
-| DN-19 | **Release process for the server side**: manual `just deploy` or a CI/CD pipeline, and how changes are promoted dev → test → prod. (The SPA has a pipeline from Stage 7; see DN-27.) | Stage 21 | Manual deploys from a developer machine. | A pipeline would run the infra and unit tests on every change and the integration suite before promotion. It would need far wider AWS permissions than the SPA's. |
+| DN-19 | **Release process for the server side**: manual `just deploy` or a CI/CD pipeline, and how changes are promoted dev → test → prod. (The SPA has a pipeline from Stage 7; see DN-27.) | Stage 22 | Manual deploys from a developer machine. | A pipeline would run the infra and unit tests on every change and the integration suite before promotion. It would need far wider AWS permissions than the SPA's. |
 | DN-24 | **Prod access at launch**: invitation-only or open to anyone who signs up | Before prod launch | Invitation-only, with users approved by the administrator (Stage 6). | If many people are added, or by people without AWS access, an admin page would replace the script. |
 | DN-25 | **Lifetime of upload and download links** (presigned URLs) | Stage 12 | Upload: not set. Download: 5 minutes (AD-9, Stage 16). | Links already issued still work after a user is removed, so AZ-4 needs them to expire within minutes. The upload link must last long enough for a user on a slow connection to send a 20 MB PDF. |
-| DN-27 | **SPA releases to test and prod**: what starts them, and who approves prod | Stage 21 | test: by the pipeline, run by hand, promoting a build already deployed to dev. prod: by hand, with `just upload-site prod`. | On the Free plan a prod role would let anyone who can push to the SPA's `main` deploy to prod (AD-36). The Team plan could enforce approval on `main`, so two people agree to everything released from it. Required reviewers on an environment need a public repository on Free, Pro and Team. Reconsider before launch. |
-| DN-28 | **Where each kind of data is kept**: only in the browser, both on the server and in the browser, or only on the server; and how two places editing one project are handled | Stage 19 | Server and browser: project data (markup and the Quote). Browser only: view settings, the last project opened, recent catalogue choices and imported catalogues. Open: price lists, remembered prices, consumer unit prices and the user's own item types (user-wide, not per project), either browser only or server and browser. Conflicts: `If-Match` on data file saves, refusing a stale save. | Data kept only in the browser is lost if the browser's data is cleared, and isn't on other devices. A browser copy of server data shows it quickly and keeps unsaved changes, but must be kept in step with the server. User-wide data on the server needs a user-level data file and route. |
+| DN-27 | **SPA releases to test and prod**: what starts them, and who approves prod | Stage 22 | test: by the pipeline, run by hand, promoting a build already deployed to dev. prod: by hand, with `just upload-site prod`. | On the Free plan a prod role would let anyone who can push to the SPA's `main` deploy to prod (AD-36). The Team plan could enforce approval on `main`, so two people agree to everything released from it. Required reviewers on an environment need a public repository on Free, Pro and Team. Reconsider before launch. |
+| DN-28 | **Where each kind of data is kept**: only in the browser, both on the server and in the browser, or only on the server; and how two places editing one project are handled | Stage 20 | Server and browser: project data (markup and the Quote). Browser only: view settings, the last project opened, recent catalogue choices and imported catalogues. Open: price lists, remembered prices, consumer unit prices and the user's own item types (user-wide, not per project), either browser only or server and browser. Conflicts: `If-Match` on data file saves, refusing a stale save. | Data kept only in the browser is lost if the browser's data is cleared, and isn't on other devices. A browser copy of server data shows it quickly and keeps unsaved changes, but must be kept in step with the server. User-wide data on the server needs a user-level data file and route. |
+| DN-29 | **How a legend scan runs on the server**: whether the API call waits for the result, and where symbol images are kept | Stage 18 | The call waits (25-second timeout). Symbols are PNG files in the project's folder, downloaded with short-lived links and kept in the browser. | A background scan with a status file, like the images, avoids the time limit but adds polling. Symbols returned inside the reply, as data URLs, are simpler but make the markup much larger, against Stage 20's 1 MB limit. |
 
 ---
 

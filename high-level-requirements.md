@@ -92,7 +92,7 @@ constraint affects which third-party software licences are acceptable.
   - the IAM policy `TakeoffAppPlatform`;
   - the attachment of policies to those users and to the pipeline's roles;
   - the GitHub OIDC provider and the SPA pipeline's `TakeoffSiteDeploy-<env>` roles (dev, and test
-    from Stage 21 of the development plan);
+    from Stage 22 of the development plan);
   - the registration of the two domains.
 
   **Exceptions, created by a command** rather than by the CDK app: the CDK bootstrap resources
@@ -167,9 +167,9 @@ decided, what it assumes until then, and lists the other open decisions: see
 | Names and schemas of the JSON data files. | DA-4 | DN-11 | Stage 11 |
 | How long upload and download links last ("within minutes"). | AZ-4, DA-8 | DN-25 | Stage 12 |
 | Average SVG size per page (measured in Stage 13), which decides SVG storage and download costs. | DA-7 | DN-12 | End of Stage 13 |
-| Cost targets. | | DN-15 | Stage 20 |
-| Log retention periods (the plan's assumption is in use from Stage 1). | NF-6 | DN-16 | Review in Stage 20 |
-| Availability targets, and backup and retention beyond 30-day S3 versioning and the users table's point-in-time recovery. | DA-1 | DN-17 | Stage 21 |
-| The prod and non-production domain names (the domain pattern is in Stage 22). | HR-1 | DN-4 | Stage 22 |
+| Cost targets. | | DN-15 | Stage 21 |
+| Log retention periods (the plan's assumption is in use from Stage 1). | NF-6 | DN-16 | Review in Stage 21 |
+| Availability targets, and backup and retention beyond 30-day S3 versioning and the users table's point-in-time recovery. | DA-1 | DN-17 | Stage 22 |
+| The prod and non-production domain names (the domain pattern is in Stage 23). | HR-1 | DN-4 | Stage 23 |
 | Whether prod is invitation-only or open to anyone who signs up. | AZ-1 | DN-24 | Before prod launch |
 | Compliance needs: GDPR data export, account deletion and a privacy notice. | | DN-18 | Before prod launch |
