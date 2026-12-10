@@ -2661,20 +2661,25 @@ In this order:
 
 ## Stage 9: Projects
 
+**Status: complete (2026-12-10).** Deployed to dev (`take-off-backend` commit `4c786dd`).
+`just integration dev` passes.
+
 **Goal:** users can create, list, rename and delete their own projects through the API (DA-3, DA-5,
 DA-2). Each user's project list is one JSON file in S3, safe against simultaneous saves (AD-6).
 
 **Python files**
 
 - `lambdas/api/project_store.py`: reads and writes `projects.json` with `If-Match` on the ETag
-  and retries on HTTP 412; creates the file on first use (`If-None-Match: *`).
+  and retries on HTTP 412; creates the file on first use (`If-None-Match: *`). After 10 tries
+  the route returns 503.
 - `lambdas/api/projects.py`: `GET`/`POST /v1/projects`, `GET`/`PATCH`/`DELETE /v1/projects/{id}`.
   Delete removes the list entry first, then every object under the project folder.
   `GET /v1/projects/{id}` lists the folder and reads `status.json` files (empty at this stage). The
   response (`data-design.md`) has values that can be put straight into the API's paths: data file
   names without `.json`, and images as page numbers in numeric order (S3 lists `10.svg` before
   `2.svg`).
-- `lambdas/api/validation.py`: project name rules (length, characters).
+- `lambdas/api/validation.py`: a project name is 1–100 characters once spaces are trimmed from
+  both ends, with no control characters (line breaks, tabs and the like).
 - `tests/resource_coverage.py`: `ApiFunction/ServiceRole/DefaultPolicy/Resource` (the API
   Lambda's policy, with its S3 permissions from Stage 3, mapped to
   `test_approved_user_is_authorised_at_sign_in` since Stage 6) is remapped to the full-lifecycle
@@ -2684,13 +2689,12 @@ DA-2). Each user's project list is one JSON file in S3, safe against simultaneou
   `s3:ListBucket` on `arn:aws:s3:::takeoff-*-data-*` and `s3:GetObject` on
   `arn:aws:s3:::takeoff-*-data-*/*`, both limited to `eu-west-2`. Both actions are added to
   `REGIONAL_ACTION_EXAMPLES` in `tests/integration/test_access.py`.
-
-**Check from Stage 3:** the API Lambda's `s3:ListBucket` permission has the condition
-`s3:prefix` `users/*`. The integration tests must show that a new user's `GET /v1/projects`
-returns 200 and `{"projects": []}`, which needs S3 to answer `NoSuchKey` (not 403) for the
-missing `projects.json`. If it answers 403, remove the prefix condition from `ListBucket` in
-`infra/takeoff_infra/stacks/api.py` (the object actions stay limited to `users/*`) and update
-the Stage 3 infra test that checks it.
+- `infra/takeoff_infra/stacks/api.py`: the API Lambda's `s3:ListBucket` loses the Stage 3
+  condition `s3:prefix` `users/*`. S3 answers a read of a missing key with `NoSuchKey` only to a
+  caller allowed to list the bucket, and a read carries no `s3:prefix` to match the condition, so
+  a new user's missing `projects.json` would give 403. The object actions stay limited to
+  `users/*`, and the code lists only the caller's own folder. The Stage 3 infra test in
+  `tests/infra/test_api.py` now checks that `ListBucket` has no condition.
 
 **AWS resources:** Lambda routes added (API Gateway keeps just its `$default` and preflight
 routes); no new resources.
@@ -2719,8 +2723,11 @@ In this order:
   - Project details, with objects put in the folder by the test: data file names have no `.json` and
     are accepted by `data_key`; 12 images are returned as the numbers 1 to 12, in order, without
     `status.json`.
-- Integration (`tests/integration/test_projects.py`):
+- Integration (`tests/integration/test_projects.py`), with its own new test users, so that
+  `test_user`'s list stays empty for `tests/integration/test_api.py`:
+  - A new user's `GET /v1/projects` returns 200 and `{"projects": []}`.
   - Full lifecycle: create, list, rename, get, delete, list.
+  - An empty name gives 400.
   - 10 parallel creates for one user all appear in the list (conditional writes work). This
     uses the whole 10-request burst (AD-24), so the requests retry on 429 with backoff.
   - **Isolation (DA-2):** `second_test_user` gets 404 on `GET`, `PATCH` and `DELETE` of the first
@@ -2731,7 +2738,9 @@ In this order:
 
 **Manual / sanity checks**
 
-- Inspect `projects.json` in the S3 console after the tests and check it matches `data-design.md`.
+- None. The test users' files are deleted after each run, so `projects.json` can't be inspected in
+  the S3 console; the integration tests read it straight from the data bucket and check it matches
+  `data-design.md`.
 
 ---
 
