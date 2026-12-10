@@ -2746,13 +2746,16 @@ In this order:
 
 ## Stage 10: Segregate user data in browser storage
 
+**Status: complete (2026-12-10).** Deployed to dev (SPA PR #302, `main` commit `ecf7177`). All the
+automated tests and manual / sanity checks pass.
+
 **Goal:** the work the SPA saves in the browser is kept apart for each user, so someone signing in on
 a shared browser sees only their own work (DA-2). This changes only the SPA.
 
 **Before this stage:** Stage 8 is done, so the SPA knows who is signed in. Stage 9 is done. No
 administrator, `just deploy-access` or `just deploy` is needed.
 
-**What the SPA saves in the browser** (at `main` commit `2d49e6f`; check it again in step 1):
+**What the SPA saves in the browser** (checked against the SPA's `main` at commit `89dd581`):
 
 | Where | Name | What it holds |
 | --- | --- | --- |
@@ -2785,8 +2788,8 @@ Not affected:
   Until then, nothing is read or saved: the module refuses, rather than falling back to a shared name.
   A `sub` is a random ID, not personal data, so it may appear in names.
 - **Changing user in a tab.** When the signed-in user changes, the module closes the previous user's
-  IndexedDB connections and the app drops what it holds in memory, before anything of the new user's is
-  shown.
+  IndexedDB connections and the page reloads, so nothing the app held in memory for the previous user
+  is shown to the new one.
 - **Sign-out** leaves the user's saved work in the browser, as before, so it is there when they sign in
   again. Nothing of theirs is shown to the next user.
 - **Work saved before this stage**, under the old names in the table above, isn't owned by any user, so
@@ -2829,6 +2832,8 @@ In this order:
   does nothing; a database that is blocked by another tab is deleted on the next start; data already
   under a user's `sub` is never touched.
 - The existing tests of each store still pass, with a signed-in user.
+- The IndexedDB tests use a small stand-in for IndexedDB written in the test file, so no test library
+  is added.
 
 **Manual / sanity checks**
 
@@ -2848,23 +2853,37 @@ In this order:
 
 ## Stage 11: JSON data files
 
+**Status: complete (2026-12-10).** Deployed to dev (`take-off-backend` commit `c1d91d3`).
+`just integration dev` passes.
+
 **Goal:** the API saves and returns a project's JSON data files, checking them and refusing any over
 1 MB (AP-1, AP-2, DA-4, AD-11).
 
 **Python files**
 
-- `lambdas/api/data_files.py`: `GET` and `PUT /v1/projects/{id}/data/{name}`; rejects bodies over
-  1 MB with 413; checks the name is allowed and the body is valid JSON matching the schema
-  for that name.
-- `lambdas/api/schemas/`: one JSON Schema per data file name. The schemas come from the
-  front-end team; until then, the check is "valid JSON object".
+- `lambdas/api/data_files.py`: `GET` and `PUT /v1/projects/{id}/data/{name}`.
+  - The allowed names are those with a schema: `takeoff` and `quote` (the files Stage 19 uses). Any
+    other name, including one such as `../x`, gives 400.
+  - A body over 1 MB (1,048,576 bytes) gives 413. A body that isn't JSON, or isn't a JSON object,
+    gives 400.
+  - A project not in the caller's own list gives 404, and so does a file not saved yet.
+  - `PUT` saves the body exactly as sent and returns 204 with the new `ETag`. `GET` returns it with
+    its `ETag` and `Cache-Control: no-store`.
+- `lambdas/api/schemas/`: one JSON Schema per data file name. The schemas come from the front-end
+  team; until then each only requires a JSON object. The loader accepts only the keywords that
+  check needs, and refuses a schema with any other, so a real schema can't be silently ignored. The
+  `jsonschema` library is added with the first real schema.
+- `lambdas/api/errors.py`: `not_found()`, so a route's 404 keeps its own message ("No such project")
+  instead of the "No route" handler's.
 
 **AWS resources:** Lambda routes added (API Gateway keeps just its `$default` and preflight routes).
 
 **Automated tests**
 
-- Unit: valid save and load; 1 MB + 1 byte gives 413; invalid JSON and schema failures give
-  400; an unknown name gives 400; a path-traversal name (`../x`) gives 400.
+- Unit: valid save and load; exactly 1 MB is saved and 1 MB + 1 byte gives 413; invalid JSON,
+  invalid UTF-8 and a body that isn't an object give 400; an unknown name gives 400; a
+  path-traversal name (`../x`) gives 400; an unknown or another user's project gives 404; a schema
+  with keywords the loader doesn't check is refused.
 - Integration (`tests/integration/test_data_files.py`):
   - Save and reload a 50 KB file; the content is identical.
   - Saving twice keeps the previous S3 version (DA-1, AD-12).

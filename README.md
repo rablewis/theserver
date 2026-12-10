@@ -26,18 +26,21 @@ requirements, architecture decisions and designs for everything Take-off needs i
 
 ## Status
 
-As of 2026-12-10, Stages 0 to 9 of the [development plan](development-plan.md) are complete and
+As of 2026-12-10, Stages 0 to 11 of the [development plan](development-plan.md) are complete and
 deployed to the **dev** environment: the API skeleton, site hosting, the data bucket, sign-in with email
 accounts, API authentication and authorisation, a pipeline that deploys the real SPA to dev, sign-in
-and API calls in the SPA, and projects in the API.
+and API calls in the SPA, projects in the API, each user's saved work kept apart in the browser, and
+saving a project's data files through the API.
 
 - **Deferred:** Google and Facebook sign-in (Stages 4.1 and 4.2), to be done by Stage 21.
 - **Done:** Stage 8.1, a spike that confirmed CloudFront's signed cookies behave as AD-39 assumes;
   Stage 8.2 (2026-12-09), a sign-in page that gets the signed cookies for approved users;
   Stage 8.3 (2026-12-09), which closes the site to everyone without the cookies, so that only
   approved users can download the SPA (AD-39); and Stage 9 (2026-12-10), which lets users create,
-  list, rename and delete their own projects through the API.
-- **Next:** Stage 10, keeping each user's work in the browser separate.
+  list, rename and delete their own projects through the API; Stage 10 (2026-12-10), which keeps
+  each user's saved work in the browser apart; and Stage 11 (2026-12-10), which saves and returns a
+  project's JSON data files through the API.
+- **Next:** Stage 12, uploading PDFs.
 - **test and prod** are set up in Stage 21.
 
 Each stage in the plan shows its own status. Questions that are still open are listed in
