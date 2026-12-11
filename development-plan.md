@@ -1471,7 +1471,7 @@ time (below). Any other cancellation reason is an error.
 **Immediate removal.** The API keeps nothing between requests, so the first request after
 `revoke-user` finishes is refused, even with a valid token. What removal doesn't stop: a request
 already in progress, data already in the browser, and a presigned URL already issued, until it
-expires (image URLs last 5 minutes, Stage 16; keep the PDF upload's lifetime short too, Stage 12).
+expires (PDF upload and image links last 5 minutes, AD-40; Stages 12 and 16).
 Removing someone doesn't delete their Cognito user or their data. If they are approved again, they
 see the same data as before.
 
@@ -2896,42 +2896,112 @@ In this order:
 
 ## Stage 12: PDF upload
 
-**Goal:** users can add one or two PDFs of up to 20 MB to a project, sent by the browser straight
-to S3 with a link from the API (DA-4, DA-6, AD-8).
+**Goal:** users can add PDFs of up to 20 MB to a project, sent by the browser straight to S3 with a
+link from the API (DA-4, DA-6, AD-8).
 
-**Decide before this stage (DN-25):** how long upload and download links (presigned URLs) last. A
-user who is removed can keep using links they already have until those expire, and AZ-4 says that
-is within minutes. The upload lifetime isn't set yet. The download lifetime is assumed to be about
-5 minutes (AD-9, Stage 16) and should be confirmed at the same time.
+**Before this stage:** Stages 3, 9 and 11 are done. The data bucket's CORS already allows `POST` from
+the site and `http://localhost:5173` in dev, the API Lambda's role already has `s3:PutObject` on
+`users/*`, and `keys.pdf_key` already builds the PDF's key (Stage 3). `GET /v1/projects/{id}` already
+lists PDFs with their file names and statuses (Stage 9). No administrator or `just deploy-access` is
+needed.
+
+**Link lifetime (AD-40):** the upload link (presigned POST) lasts 5 minutes, as image download links
+do (Stage 16). A user who is removed can use a link they already have only until it expires (AZ-4).
+S3 checks the expiry when the upload starts, so an upload that starts in time finishes even on a slow
+connection.
+
+**Size limit:** 20 MB is 20,971,520 bytes (20 × 1,048,576, as Stage 11's 1 MB is 1,048,576 bytes).
+The same figure is used by the fixtures and in Stage 14.
 
 **Python files**
 
-- `scripts/dev/make_test_pdfs.py`: generates the fixtures in `tests/fixtures/pdfs/`: 1, 4, 20 and
-  21 pages, one close to 20 MB, a corrupt file, a non-PDF renamed `.pdf`, and a
-  password-protected PDF. Real sample drawings from the owner are added beside them.
-- `lambdas/api/pdfs.py`: `POST /v1/projects/{id}/pdfs` issues a presigned POST for
-  `pdf/{fileId}.pdf` with conditions: exact key, `Content-Type: application/pdf`,
-  `content-length-range` up to 20 MB, `x-amz-meta-filename`. Refuses a third PDF (a project
-  holds at most 2).
-- `lambdas/api/projects.py`: `GET /v1/projects/{id}` now lists PDFs and their original file names.
+- `scripts/dev/make_test_pdfs.py`, with the recipe `just make-test-pdfs`: generates the fixtures in
+  `tests/fixtures/pdfs/`: 1, 4, 20 and 21 pages; one a little under 20 MB and one a little over
+  (pages with incompressible content, so the size is what is wanted); an empty file; a corrupt
+  file; a non-PDF renamed `.pdf`; and a password-protected PDF. It uses `reportlab` (pages that look
+  like drawings, with lines and text) and `pypdf` (the password), added to the `dev` group.
+  - The fixtures are generated, not committed: `tests/fixtures/pdfs/` is added to `.gitignore`, and
+    the tests that use them (here, and in Stages 13 and 14) make any that are missing, through a
+    session fixture that calls the generator.
+  - Real sample drawings from the owner are kept beside them, also not committed.
+- `lambdas/api/validation.py`: `file_name()`: a PDF's file name is 1–150 characters once spaces
+  are trimmed from both ends, with no control characters. It may contain any other characters.
+- `lambdas/api/pdfs.py`: `POST /v1/projects/{id}/pdfs`, with the body `{"fileName": "..."}`.
+  - A project not in the caller's own list gives 404; a body that isn't a JSON object, or an
+    invalid `fileName`, gives 400.
+  - It makes a new `fileId` (`ids.new_id`) and returns 201 with
+    `{"fileId": "...", "url": "...", "fields": {...}, "expiresIn": 300}`. The browser sends a
+    `multipart/form-data` POST to `url` with every field in `fields`, then the file last.
+  - The presigned POST (`generate_presigned_post`, `ExpiresIn` 300) has exactly these conditions:
+    the bucket; the key `pdf/{fileId}.pdf` in the project's folder (exact); `Content-Type`
+    `application/pdf` (exact); `x-amz-meta-filename` (exact, the encoded name below); and
+    `content-length-range` from 1 to 20,971,520 bytes, so an empty file is refused. Each value
+    with an exact condition is also in `fields`.
+  - **The file name is stored percent-encoded** (`urllib.parse.quote` with no safe characters).
+    S3 keeps metadata in US-ASCII and returns any other characters encoded (RFC 2047), so a name
+    such as `Façade.pdf` would otherwise come back as `=?UTF-8?…?=`. All of an object's
+    metadata must fit in 2 KB: 150 characters encode to at most 1,800 bytes.
+  - **The link uses S3's regional address**, `https://<bucket>.s3.eu-west-2.amazonaws.com/`. The S3
+    client is made with the region's endpoint (`endpoint_url` `https://s3.<region>.amazonaws.com`)
+    and virtual-hosted addressing. A link to the global address (`s3.amazonaws.com`) can be
+    answered with a redirect, which the browser's upload doesn't follow across origins, so the
+    upload fails with a CORS error.
+  - The link is signed with the Lambda's own credentials, so `fields` includes their session token
+    (`x-amz-security-token`).
+- `lambdas/api/handler.py`: includes the `pdfs` router.
+- `lambdas/api/project_store.py`: `details()` decodes the stored file name (`urllib.parse.unquote`).
+  A name stored without encoding, such as Stage 9's unit-test files, is returned unchanged. A PDF
+  with no status file is reported as `pending`, as `data-design.md` says (`DEFAULT_STATUS` was
+  `processing` in Stage 9; its unit test changes with it).
 
 **AWS resources:** Lambda route added; no new resources or permissions. The API Lambda's role already has
 `s3:PutObject` on `users/*` (Stage 3), which the presigned POST uses.
 
+**PDFs before Stage 14.** Nothing processes an uploaded PDF until Stage 14, so its status stays
+`pending`. Stage 14's upload event is only for new uploads: PDFs uploaded to dev before it stay
+`pending`.
+
+In this order:
+
+1. `just setup` (installs `reportlab` and `pypdf`), `just make-test-pdfs`, then `just check`.
+2. `takeoff-devops`: `just deploy dev` updates the API Lambda's code.
+3. `just integration dev`.
+4. The manual / sanity checks below.
+
 **Automated tests**
 
-- Unit: presigned POST conditions are exactly as listed; a third PDF is refused; a project
-  belonging to someone else gives 404.
-- Integration (`tests/integration/test_pdf_upload.py`):
-  - Upload the 4-page fixture with the presigned POST; it appears in `GET /v1/projects/{id}`
-    with its original name.
-  - A file over 20 MB is rejected by S3.
-  - Changing the key, or the content type, in the form is rejected by S3.
-  - The presigned POST no longer works after it expires.
+- Unit:
+  - `fileName`: 1 and 150 characters are accepted; empty, only spaces, 151 characters and control
+    characters give 400; a missing `fileName`, or a body that isn't a JSON object, gives 400.
+  - The presigned POST: its conditions are exactly those listed (decoded from the `Policy` field);
+    the link expires after 300 seconds; the URL is
+    `https://<bucket>.s3.eu-west-2.amazonaws.com/`; `fileId` is a valid ULID and is in the key.
+  - A name with characters outside ASCII (`Façade – plan.pdf`) is stored encoded, and
+    `GET /v1/projects/{id}` returns it as it was given.
+  - An unknown project, or one belonging to someone else, gives 404.
+- Integration (`tests/integration/test_pdf_upload.py`), each upload sent as the browser sends it
+  (`requests`, `multipart/form-data`, the fields then the file):
+  - Upload the 4-page fixture; it appears in `GET /v1/projects/{id}` with its original name and
+    status `pending`.
+  - A name with characters outside ASCII comes back unchanged.
+  - The file a little over 20 MB, and the empty file, are refused by S3.
+  - Changing the key, the content type or the file name in the form is refused by S3.
+  - `second_test_user` gets 404 asking for an upload link for the first user's project.
+  - An invalid `fileName` gives 400.
+  - **S3 refuses an expired link.** Waiting 5 minutes for the API's link would slow every run, so
+    the test makes its own link as `takeoff-devops` (`s3:PutObject` on the data buckets, Stage 3),
+    with the same function and conditions as the API but `ExpiresIn` 5 seconds, waits 10 seconds,
+    and checks the upload is refused. The unit test checks that the API's links last 300 seconds.
 
 **Manual / sanity checks**
 
-- Upload a PDF from the browser on `localhost` against dev to confirm CORS for presigned POST.
+- **CORS for the upload.** Run the SPA on `localhost:5173` against dev and sign in. In the browser's
+  console, with the access token the SPA holds, create a project, ask for an upload link, and send a
+  fixture with `fetch` and `FormData` (the fields, then the file). The upload succeeds with no CORS
+  error, and the PDF appears in `GET /v1/projects/{id}` with its name.
+- **An upload that starts before the link expires and finishes after it is accepted.** As above, but
+  with the browser's network slowed (developer tools) so the file a little under 20 MB takes about 2
+  minutes, start the upload about 4 minutes after asking for the link.
 
 ---
 
@@ -4032,7 +4102,6 @@ the assumption is given; confirm it, or change the plan. When a decision is made
 | DN-18 | **Compliance**: GDPR data export, account deletion, privacy notice | Before prod launch | Not built. | Account deletion would delete the Cognito user, everything under `users/{sub}/`, the user's records in the users table and any approval of their address (Stage 6). That's a new API route and stage. |
 | DN-19 | **Release process for the server side**: manual `just deploy` or a CI/CD pipeline, and how changes are promoted dev → test → prod. (The SPA has a pipeline from Stage 7; see DN-27.) | Stage 22 | Manual deploys from a developer machine. | A pipeline would run the infra and unit tests on every change and the integration suite before promotion. It would need far wider AWS permissions than the SPA's. |
 | DN-24 | **Prod access at launch**: invitation-only or open to anyone who signs up | Before prod launch | Invitation-only, with users approved by the administrator (Stage 6). | If many people are added, or by people without AWS access, an admin page would replace the script. |
-| DN-25 | **Lifetime of upload and download links** (presigned URLs) | Stage 12 | Upload: not set. Download: 5 minutes (AD-9, Stage 16). | Links already issued still work after a user is removed, so AZ-4 needs them to expire within minutes. The upload link must last long enough for a user on a slow connection to send a 20 MB PDF. |
 | DN-27 | **SPA releases to test and prod**: what starts them, and who approves prod | Stage 22 | test: by the pipeline, run by hand, promoting a build already deployed to dev. prod: by hand, with `just upload-site prod`. | On the Free plan a prod role would let anyone who can push to the SPA's `main` deploy to prod (AD-36). The Team plan could enforce approval on `main`, so two people agree to everything released from it. Required reviewers on an environment need a public repository on Free, Pro and Team. Reconsider before launch. |
 | DN-28 | **Where each kind of data is kept**: only in the browser, both on the server and in the browser, or only on the server; and how two places editing one project are handled | Stage 20 | Server and browser: project data (markup and the Quote). Browser only: view settings, the last project opened, recent catalogue choices and imported catalogues. Open: price lists, remembered prices, consumer unit prices and the user's own item types (user-wide, not per project), either browser only or server and browser. Conflicts: `If-Match` on data file saves, refusing a stale save. | Data kept only in the browser is lost if the browser's data is cleared, and isn't on other devices. A browser copy of server data shows it quickly and keeps unsaved changes, but must be kept in step with the server. User-wide data on the server needs a user-level data file and route. |
 | DN-29 | **How a legend scan runs on the server**: whether the API call waits for the result, and where symbol images are kept | Stage 18 | The call waits (25-second timeout). Symbols are PNG files in the project's folder, downloaded with short-lived links and kept in the browser. | A background scan with a status file, like the images, avoids the time limit but adds polling. Symbols returned inside the reply, as data URLs, are simpler but make the markup much larger, against Stage 20's 1 MB limit. |

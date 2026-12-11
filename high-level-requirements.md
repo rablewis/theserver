@@ -67,7 +67,7 @@ constraint affects which third-party software licences are acceptable.
   projects, each with a user-defined name and a system-generated ID. The ID determines the
   name of the S3 folder containing the files belonging to each project.
 - **DA-4** Each project contains:
-  - one or two **PDF files** uploaded by the user;
+  - **PDF files** uploaded by the user: normally one or two, but the number isn't limited;
   - one or more **SVG image files** generated on the server (DA-7);
   - two or three **JSON files** of structured data produced by the web app from user input.
 - **DA-5** Users can create projects, rename them, delete them (with all their files), and
@@ -165,7 +165,6 @@ decided, what it assumes until then, and lists the other open decisions: see
 | --- | --- | --- | --- |
 | Project name rules, and the maximum number of projects per user. | DA-3, DA-5 | DN-10 | Stage 9 |
 | Names and schemas of the JSON data files. | DA-4 | DN-11 | Stage 11 |
-| How long upload and download links last ("within minutes"). | AZ-4, DA-8 | DN-25 | Stage 12 |
 | Average SVG size per page (measured in Stage 13), which decides SVG storage and download costs. | DA-7 | DN-12 | End of Stage 13 |
 | Cost targets. | | DN-15 | Stage 21 |
 | Log retention periods (the plan's assumption is in use from Stage 1). | NF-6 | DN-16 | Review in Stage 21 |
