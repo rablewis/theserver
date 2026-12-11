@@ -2896,6 +2896,9 @@ In this order:
 
 ## Stage 12: PDF upload
 
+**Status: in progress (2026-12-11).** Deployed to dev; `just check` and `just integration dev` pass.
+Only the manual / sanity checks remain.
+
 **Goal:** users can add PDFs of up to 20 MB to a project, sent by the browser straight to S3 with a
 link from the API (DA-4, DA-6, AD-8).
 
@@ -2941,11 +2944,11 @@ The same figure is used by the fixtures and in Stage 14.
     S3 keeps metadata in US-ASCII and returns any other characters encoded (RFC 2047), so a name
     such as `Façade.pdf` would otherwise come back as `=?UTF-8?…?=`. All of an object's
     metadata must fit in 2 KB: 150 characters encode to at most 1,800 bytes.
-  - **The link uses S3's regional address**, `https://<bucket>.s3.eu-west-2.amazonaws.com/`. The S3
-    client is made with the region's endpoint (`endpoint_url` `https://s3.<region>.amazonaws.com`)
-    and virtual-hosted addressing. A link to the global address (`s3.amazonaws.com`) can be
-    answered with a redirect, which the browser's upload doesn't follow across origins, so the
-    upload fails with a CORS error.
+  - **The link uses S3's regional address**, `https://<bucket>.s3.eu-west-2.amazonaws.com/`. The
+    presigning S3 client uses virtual-hosted addressing (`Config(s3={"addressing_style":
+    "virtual"})`) in the Lambda's region; boto3's default gives the global address
+    (`s3.amazonaws.com`). A link to the global address can be answered with a redirect, which the
+    browser's upload doesn't follow across origins, so the upload fails with a CORS error.
   - The link is signed with the Lambda's own credentials, so `fields` includes their session token
     (`x-amz-security-token`).
 - `lambdas/api/handler.py`: includes the `pdfs` router.
@@ -2966,7 +2969,10 @@ In this order:
 1. `just setup` (installs `reportlab` and `pypdf`), `just make-test-pdfs`, then `just check`.
 2. `takeoff-devops`: `just deploy dev` updates the API Lambda's code.
 3. `just integration dev`.
-4. The manual / sanity checks below.
+4. The manual / sanity checks below, with the console snippet `tmp/upload-check.js` in
+   `take-off-backend` (not committed).
+5. Delete `tmp/upload-check.js` from `take-off-backend`, and the "Upload check" projects the checks
+   made (the snippet prints the command for each).
 
 **Automated tests**
 
@@ -2995,13 +3001,19 @@ In this order:
 
 **Manual / sanity checks**
 
-- **CORS for the upload.** Run the SPA on `localhost:5173` against dev and sign in. In the browser's
-  console, with the access token the SPA holds, create a project, ask for an upload link, and send a
-  fixture with `fetch` and `FormData` (the fields, then the file). The upload succeeds with no CORS
-  error, and the PDF appears in `GET /v1/projects/{id}` with its name.
-- **An upload that starts before the link expires and finishes after it is accepted.** As above, but
-  with the browser's network slowed (developer tools) so the file a little under 20 MB takes about 2
-  minutes, start the upload about 4 minutes after asking for the link.
+Both checks use `take-off-backend/tmp/upload-check.js`. Run the SPA on `localhost:5173` against dev,
+sign in, and paste the file into the browser's console. It defines `uploadCheck(delayMs)`, which adds
+a "Choose a PDF" button at the top left of the page, then creates an "Upload check" project, asks for
+an upload link, waits `delayMs`, and sends the file with `fetch` and `FormData` (the fields, then the
+file), logging each step and the project's details.
+
+- **CORS for the upload.** Run `uploadCheck()` and choose `tests/fixtures/pdfs/pages-4.pdf`. The
+  upload gives 204 with no CORS error, and the PDF appears in the project's details with its name and
+  status `pending`.
+- **An upload that starts before the link expires and finishes after it is accepted.** Slow the
+  browser's network (developer tools; about 1.5 Mbit/s upload) so `under-20mb.pdf` takes about 2
+  minutes. Run `uploadCheck(240000)` and choose that file: the upload starts 4 minutes after the link
+  was issued, finishes after it expires, and gives 204.
 
 ---
 
