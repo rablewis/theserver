@@ -2896,8 +2896,8 @@ In this order:
 
 ## Stage 12: PDF upload
 
-**Status: in progress (2026-12-11).** Deployed to dev; `just check` and `just integration dev` pass.
-Only the manual / sanity checks remain.
+**Status: complete (2026-12-12).** Deployed to dev (`take-off-backend` commit `c072ff8`); `just check`,
+`just integration dev` and the manual / sanity checks pass.
 
 **Goal:** users can add PDFs of up to 20 MB to a project, sent by the browser straight to S3 with a
 link from the API (DA-4, DA-6, AD-8).
