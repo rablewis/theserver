@@ -81,7 +81,7 @@ tests/
   infra/                          # CDK template assertions (no AWS needed)
   unit/                           # Lambda code tests with moto / botocore Stubber (no AWS needed)
   integration/                    # tests against a deployed environment
-  fixtures/pdfs/                  # generated test PDFs
+  fixtures/pdfs/                  # generated test PDFs; samples/ holds the owner's drawings
 ```
 
 ## How testing works
@@ -3023,8 +3023,19 @@ file), logging each step and the project's details.
 
 ## Stage 13: PDF-to-SVG rendering spike (local only)
 
-**Status: in progress.** Done (2026-12-13): Docker with arm64 emulation, `npm ci` in the SPA, the
-licensing answer, the `.gitignore` entries, `just make-test-pdfs`. Next: step 2.
+**Status: in progress** (as of 2026-12-13).
+
+- **Done:** the prerequisites (Docker with arm64 emulation, `npm ci` in the SPA, the licensing
+  answer, the `.gitignore` entries, `just make-test-pdfs`); step 2 (`take-off-backend` `1eb7aae`,
+  with the sample drawings moved to `tests/fixtures/pdfs/samples/`); step 3 (*Found in step 3*,
+  below); in step 4, the stand-in scans, a 20-page file of the slowest real pages, the spike runs in
+  WSL and the container, and the SVG size against the crop box (*Found in step 4*, below).
+- **Decided:** the time is **left to Stage 14**; there is no Graviton run (*Found in step 4*).
+- **Still to do in step 4:** the quality check by eye; the overlay on pdf.js; the legend reading in
+  the SPA's scratch page, with the text layer and page segmentation; the browser drawing check, with
+  its limits agreed first. Then step 5.
+- **Not yet done:** asking the owner for drawings with a crop box, rotated pages or scans (step
+  1). If none come, those cases rest on the unit tests and the stand-in scans.
 
 **Goal:** choose the PDF-to-SVG renderer and measure the average SVG size before the processing
 code is built (P-2, DN-3, DN-12), and decide how the SPA displays drawings: from SVGs, or from
@@ -3038,12 +3049,15 @@ specifications (Stage 17), and symbol detection when it is added.
 **Before this stage:** Stage 12 is complete, so the test PDFs can be made (`just make-test-pdfs`).
 Also needed (all in place as of 2026-12-13):
 
-- **Real sample drawings from the owner**, kept beside the fixtures in `tests/fixtures/pdfs/` (not
-  committed, Stage 12). Six are there: 14 pages in all, the longest 5 pages and the largest 2.5 MB.
-  All six have real text (81 to 3,135 words on page 1), legends included.
-  One (`10939-…Electrical and Drainage Layout.pdf`) has a media box whose origin isn't 0,0
+- **Real sample drawings from the owner**, kept in `tests/fixtures/pdfs/samples/` (not committed,
+  Stage 12), apart from the generated fixtures, which can be remade. Six are there: 14 pages in
+  all, the longest 5 pages and the largest 2.5 MB. All six have real text (81 to 3,135 words on
+  page 1), legends included. One (`10939-…Electrical and Drainage Layout.pdf`) has a media box
+  whose origin isn't 0,0
   (`-1191.96 -841.86 1191.96 841.86`). None has a crop box different from its media box or a
-  `/Rotate`. Note which have a legend and which are scans (raster images). Ask the owner for any
+  `/Rotate`. Note which have a legend and which are scans (raster images): every page of all six
+  has a legend or key heading (`LEGEND`, `Electrical Legend`, `ELECTRICAL KEY`, …), and none is a
+  scan, though each holds some raster images (1 to 42 a file). Ask the owner for any
   drawings with a crop box, rotated pages or scans. Without them, crop boxes and rotation rest on
   the generated unit tests alone, and the results say so. No unit test makes a scan, so if the owner
   has none, the spike uses stand-in scans (below).
@@ -3052,12 +3066,20 @@ Also needed (all in place as of 2026-12-13):
   1 of `2403-12-C…` (the most complex) and of one typical sheet with a legend: render the page with
   `pdftocairo -jpeg -r 200 -singlefile` (200 DPI, a common scanning resolution), then wrap the
   image in a one-page PDF of the same page size in points with `reportlab`, drawn to fill the page.
-  The script goes in `take-off-backend/tmp/`; the PDFs go in `tests/fixtures/pdfs/` (not committed)
-  as `stand-in-scan-<source name>.pdf`, so `spike_render.py` and the container pick them up with
-  the rest. Check that `pdftotext` finds no words in them. A stand-in is cleaner than a real scan
+  The script goes in `take-off-backend/tmp/`; the PDFs go in `tests/fixtures/pdfs/samples/` (not
+  committed, since they hold the owner's drawings) as `stand-in-scan-<source name>.pdf`, so
+  `spike_render.py` and the container pick them up with the rest. Check that `pdftotext` finds no
+  words in them. A stand-in is cleaner than a real scan
   (no noise, skew, uneven contrast or repeated JPEG compression), so OCR reads it better than it
   would a real one, and a real scan may compress differently; the results say the scan figures come
   from stand-ins.
+  **Made** (2026-12-13, with `take-off-backend/tmp/make_stand_in_scans.py`), as no scans had come
+  from the owner: `stand-in-scan-2403-12-C …` (A1, a 6623 × 4678 RGB JPEG, 3.5 MB) and
+  `stand-in-scan-MORNINGSIDE GALLERY … REV C` (A3, its page 1, the typical sheet with a `LEGEND`;
+  3308 × 2339, 0.85 MB). Each page is its source's crop box size, the JPEG is embedded unchanged,
+  and `pdftotext` finds no words. A first render in WSL: `pdftocairo` keeps the image as a JPEG at
+  full size, but re-compresses it (about 2.7 MB in the A1 SVG against 3.4 MB in the PDF), so the
+  SVGs are 3.58 MB and 0.87 MB, and gzip only takes them to 64% and 60%.
 - **The SPA repository**, cloned beside `take-off-backend` (`~/dev/projects/Take-off`), for the legend
   check: it uses `renderRegionForOcr` in `src/lib/pdf/render.ts` and `ocrLegendLines` in
   `src/lib/legend/ocr.ts`. Run `npm ci` in it, so its dev server and `tesseract.js` are installed.
@@ -3094,17 +3116,96 @@ slower than a developer machine. So this stage:
   encoding data for Chinese, Japanese and Korean text, which English drawings don't need). That
   package includes one file under the AGPL-3+ (`Identity-UTF16-H`, from Ghostscript), and leaving it
   out keeps every part of Poppler in the image under the GPL (DN-3). With `dnf`, use
-  `--setopt=install_weak_deps=False`; with a build from source, don't install the data. Check the
+  `--setopt=install_weak_deps=0` (the image's `dnf` is microdnf, which refuses `False`); with a
+  build from source, don't install the data. Check the
   image afterwards (no `/usr/share/poppler/`), and note in the results that it is left out;
 - writes a scratch Dockerfile in `tmp/` (not committed) from that base image with that Poppler, and
   runs the spike inside it as well as in WSL. arm64 can run under emulation (`docker run --platform
   linux/arm64`, with QEMU), which is slower than Graviton, so emulated times are an upper bound; WSL
-  times on x86 are a lower bound. If the two bounds don't settle whether 20 pages fit in 80 seconds, run
-  the timings on a Graviton machine (for example a short-lived arm64 EC2 instance or CodeBuild) or leave
-  the answer to Stage 14's measurements, saying so in the results.
-- takes the **peak memory** from WSL (and Graviton, if used), not from the emulated container. Under
+  times on x86 are a lower bound. If the two bounds don't settle whether 20 pages fit in 80
+  seconds, run the timings on a Graviton machine (for example a short-lived arm64 EC2 instance or
+  CodeBuild) or leave the answer to Stage 14's measurements, saying so in the results. (They didn't
+  settle it, and it is left to Stage 14: *Found in step 4*.)
+- takes the **peak memory** from WSL (no Graviton run was made), not from the emulated container. Under
   QEMU `ru_maxrss` is the emulator's, which is larger than `pdftocairo`'s own. The container gives
   the Lambda's Poppler version, its output, and the upper bound on time.
+
+**Found in step 3** (2026-12-13, image `public.ecr.aws/lambda/python:3.13-arm64`, Amazon Linux
+2023.12.20261109):
+
+- Amazon Linux 2023 packages Poppler: `poppler-utils` 24.08.0 (`24.08.0-1.amzn2023.0.1`), and
+  22.08.0. So no build from source is needed. 24.08.0 is older than WSL's 25.03.0, and its SVGs of
+  the generated fixtures are a little larger (about 50 KB a page against 30–40 KB). For the real
+  drawings the two versions' SVGs are the same size (*Found in step 4*).
+- `poppler` **requires** `poppler-data` (not a weak dependency), so `install_weak_deps=0` doesn't
+  leave it out. The scratch Dockerfile installs `poppler-utils`, then removes it with
+  `rpm -e --nodeps poppler-data`. Afterwards `/usr/share/poppler/` doesn't exist, and both
+  programs run.
+- Amazon Linux's `poppler-data` is 0.4.9. Its licence is "BSD and GPLv2" (licence files `COPYING`,
+  `COPYING.adobe`, `COPYING.gpl2`), and it has no `Identity-UTF16-H`, the AGPL-3+ file. Leaving it
+  out is still right, because English drawings don't need it, but keeping it would raise no AGPL
+  question.
+- The install also adds Cairo, FreeType, fontconfig, a Noto Sans font, NSS and gpgme++ (for
+  Poppler's signature support), and the system Python 3.9 (needed by `crypto-policies-scripts`,
+  through NSS). The image is 948 MB against the base image's 824 MB.
+- The spike runs in the container. An emulated first try: `10939-…` took 7.12 s for its one page,
+  against 0.49 s in WSL. That is about 15 times longer, so the two bounds are far apart, and
+  step 4's times may not settle the 80 seconds without Graviton. (They didn't.)
+
+The scratch Dockerfile (`take-off-backend/tmp/Dockerfile`):
+
+```dockerfile
+FROM public.ecr.aws/lambda/python:3.13-arm64
+RUN dnf install -y --setopt=install_weak_deps=0 poppler-utils \
+    && rpm -e --nodeps poppler-data \
+    && dnf clean all \
+    && rm -rf /var/cache/dnf
+```
+
+**Found in step 4** (2026-12-13). WSL: Poppler 25.03.0, Intel Core i5-8300H (x86_64). Container:
+Poppler 24.08.0, arm64 under QEMU on the same machine. Outputs in `take-off-backend/tmp/results-*.txt`
+(not committed). Figures are for the 14 real pages and the 2 stand-in scans; the generated fixtures
+say little.
+
+| | WSL (lower bound) | Container, emulated (upper bound) |
+| --- | --- | --- |
+| Real pages: time a page, average / slowest | 1.28 s / 2.11 s (`Spyglass Books …`) | 12.9 s / 21.7 s (same page) |
+| Stand-in scans: time a page, largest | 0.31 s | 5.67 s |
+| Slowest real file, total | 8.0 s (`Sheila Fleet …`, 5 pages) | 77.2 s |
+| 20 slowest pages in one file (`composite-20-slowest-pages.pdf`, 6.4 MB) | **39.3 s** | **374 s** |
+| Peak memory of one `pdftocairo` | 322 MB (`Spyglass Books …`) | 342 MB (the emulator's; not used) |
+
+- **SVG output is the same in both versions.** Page by page the SVG sizes match to within
+  0.02 MB, and gzipped to within 0.001 MB. So WSL's SVGs can stand in for the Lambda's in the
+  quality, legend and browser checks.
+- **SVG size.** Real vector pages: 2.68 MB a page on average, 13.02 MB the largest (`2403-12-C…`);
+  gzipped 0.44 MB on average, 1.06 MB the largest (8% to 34% of the SVG, 16% on average). Stand-in
+  scans: 3.58 MB and 0.87 MB, gzipped 2.29 MB and 0.52 MB (about 60%). Against the PDFs: a vector
+  page's gzipped SVG is a little smaller than its share of the PDF (0.44 MB against 0.53 MB a page); a
+  scan's gzipped SVG is about two-thirds of its PDF.
+- **The 20-page file.** No real drawing has more than 5 pages, so
+  `samples/composite-20-slowest-pages.pdf` (not committed) is the five slowest real pages in WSL
+  (`Spyglass Books …` p1, `2403-12-C…` p1, `MORNINGSIDE…` p1, `Sheila Fleet …` p3 and p1), four
+  times over, made with `pypdf` by `take-off-backend/tmp/make_20_pages.py`. One reader per source
+  file, so the copies share their fonts and images: 6.4 MB, under the 20 MB upload limit, so Stage 14
+  can upload it. (A first version that opened the sources again for each copy was 29.7 MB, and took
+  the same time.) It is kept in `samples/`, not deleted with `tmp/` in step 5, for Stage 14.
+- **Time.** The bounds don't settle it: the 20-page file takes 39 s in WSL, inside the 80 seconds,
+  but 374 s emulated. Emulation is about 10 times slower than WSL for vector pages and 18 times for
+  the scans, which says more about QEMU than about Graviton. Each page's run reads the whole PDF
+  again: `MORNINGSIDE…`'s pages 2 to 5 use the same 235 MB as page 1, and the 20-page file's pages
+  take 1.97 s each on average, against 1.75 s for the same five pages in their own files.
+  - **Decision (2026-12-13): left to Stage 14.** No Graviton run: `takeoff-devops` has no EC2 or
+    CodeBuild permissions (Stage 0), so it would need the administrator by hand, or new stack
+    resources and policies. Stage 14 measures the real Lambda instead, which is the only figure
+    that counts (Lambda's CPU share depends on its memory, so even Graviton EC2 would be an
+    estimate). WSL's 39 s suggests 20 pages fit, but if they don't, Stage 14's time table and
+    design change while it is being built. Stage 14's *Check the time estimates* uploads
+    `composite-20-slowest-pages.pdf` as well as the 20-page fixture for this.
+- **Memory** fits the planned 2 GB with room: 322 MB at most, one page at a time.
+- **Page size.** Every real and stand-in page's SVG is its crop box in points, to within 0.1 point,
+  in both versions (`10939-…`, whose box is centred on 0,0, included). The overlay with pdf.js is
+  still to do.
 
 Note the Poppler version (`pdftocairo -v`) and the CPU with every result, because SVG output and speed
 can change between Poppler versions.
@@ -3134,17 +3235,23 @@ markup's coordinates.
     (`subprocess.run(..., timeout=...)`, which kills it). Both raise `InvalidPdf` with Poppler's message
     when Poppler can't read the file: corrupt, empty, not a PDF, or password-protected. (Poppler exits
     with 1 and a message for each of these four fixtures, from `pdfinfo` and from `pdftocairo`.)
-- `scripts/dev/spike_render.py`: renders every fixture and every real sample drawing, in WSL or in
-  the scratch container. If any fixture is missing it makes them first (`make_test_pdfs()`, as the
-  tests' `test_pdfs` fixture does), importing it only then: it needs `reportlab`, which is in the
-  `dev` group and not in the container, so the fixtures are made in WSL (step 1) before the container
-  runs. In the container the repository is mounted and the script run with
-  `docker run --rm --platform linux/arm64 -v "$PWD":/work -w /work -e PYTHONPATH=lambdas:.
-  --entrypoint python <image> scripts/dev/spike_render.py`, so `processing.render` imports as in the
-  tests. It uses only the standard library and `render.py`.
-  - It prints for each file its size and page count, and for each page the time, the SVG size and
-    the peak memory. It also prints each file's total time, including `count_pages` and each page's
-    separate run of `pdftocairo`, which reads the PDF again every time.
+- `scripts/dev/spike_render.py`: renders every fixture, then every real sample drawing
+  (`samples/`), in WSL or in the scratch container (or only the PDFs named on its command line).
+  With no PDFs named it first makes any missing fixtures (`make_test_pdfs()`, as the tests'
+  `test_pdfs` fixture does), importing
+  it only then: it needs `reportlab`, which is in the `dev` group and not in the container, so there
+  the import fails, the script says so and goes on, and the fixtures are made in WSL (step 1) before
+  the container runs. It writes the SVGs to `tmp/svg-<machine>/<PDF name>/page-n.svg`, so the WSL
+  (`x86_64`) and container (`aarch64`) runs don't overwrite each other, and prints the Poppler
+  version and CPU first. In the container the repository is mounted and the script run with
+  `docker run --rm --platform linux/arm64 --user "$(id -u):$(id -g)" -v "$PWD":/work -w /work -e
+  PYTHONPATH=lambdas:. --entrypoint python <image> scripts/dev/spike_render.py`, so
+  `processing.render` imports as in the tests, and the SVGs are written as the WSL user, not root
+  (so step 5 can delete them without `sudo`). It uses only the standard library and `render.py`.
+  - It prints for each file its size and page count, and for each page the time, the SVG size
+    (gzipped and not) and the peak memory, then the average and largest over all pages. It also
+    prints each file's total time, including `count_pages` and each page's separate run of
+    `pdftocairo`, which reads the PDF again every time.
   - Peak memory is that of each `pdftocairo` process, not that of Python. `render_page` uses
     `subprocess.run`, which discards the child's resource use, so for each page the script runs
     `svg_command`'s command itself, the same command the Lambda runs: it starts it with
@@ -3167,12 +3274,16 @@ In this order:
    Install Docker with arm64 emulation; `npm ci` in the SPA repository; the `.gitignore`
    entries in both repositories (*Tools needed*); `just make-test-pdfs`. (2026-12-13: all done except
    the request for further sample drawings.)
-2. `render.py`, `spike_render.py` and the unit tests; `just check`; commit and push.
-3. Find out how Poppler goes into the Lambda base image; write the scratch Dockerfile.
+2. `render.py`, `spike_render.py` and the unit tests; `just check`; commit and push. (**Done**,
+   2026-12-13.)
+3. Find out how Poppler goes into the Lambda base image; write the scratch Dockerfile. (**Done**,
+   2026-12-13.)
 4. If the owner has sent no scans, make the stand-in scans (above), in WSL. Run the spike in WSL
-   and in the container. Do the manual / sanity checks below.
+   and in the container. Do the manual / sanity checks below. (2026-12-13: stand-ins, spike runs,
+   time and SVG size done; the rest of the checks to do, as in *Status*.)
 5. Record the results and update the plan (the last check below). Delete the scratch files in
-   `take-off-backend/tmp/`, the stand-in scans and the SPA's scratch route.
+   `take-off-backend/tmp/`, the stand-in scans and the SPA's scratch route. Keep
+   `samples/composite-20-slowest-pages.pdf` for Stage 14.
 
 **Automated tests**
 
@@ -3184,8 +3295,9 @@ In this order:
   - The SVG's width and height are the page's crop box, in points. Three generated cases check this:
     a page whose crop box is smaller than its media box, a page with `/Rotate 90` (width and height
     swapped), and a page whose media box doesn't start at 0,0 (as one real drawing's does). All are
-    made with `pypdf` from `pages-1.pdf`, in the test. For the crop box and the offset media box, the
-    test also checks that a line at a known point of the page is at the expected place in the SVG.
+    made in the test from a one-page PDF with a single line at a known point (`reportlab`), its
+    boxes and `/Rotate` set with `pypdf`. For each, and for the plain page, the test also checks that
+    the line is at the expected place in the SVG (from its `<path>` and `matrix` transforms).
   - `corrupt.pdf`, `empty.pdf`, `not-a-pdf.pdf` and `password.pdf` each raise `InvalidPdf`, from
     `count_pages` and from `render_page`.
   - A run that takes longer than its timeout is stopped and raises `RenderTimeout`: `render_page` on
@@ -3198,7 +3310,8 @@ In this order:
   fine lines, hatching, small text, and any raster images. Note any differences, and whether they
   matter for take-off work.
 - **Page size and position.** For each real sample drawing, compare each SVG's width and height with
-  pdf.js's page size (`page.getViewport({ scale: 1 })` in the SPA). Overlay the SVG on the pdf.js
+  pdf.js's page size (`page.getViewport({ scale: 1 })` in the SPA). (Against the crop box from
+  `pdfinfo -box`, which pdf.js uses: **done**, all match, *Found in step 4*.) Overlay the SVG on the pdf.js
   rendering at the same scale and check that they line up. Drawings with a crop box, rotation or a
   box that doesn't start at 0,0 (`10939-…`) matter most.
 - **Legend reading.** From Stage 17 the SPA reads legends from the SVG instead of the PDF, so check
@@ -3242,11 +3355,13 @@ In this order:
   drawings. Note the slowest page, and the time per page and per MB. If no real drawing has close to
   20 pages, make one from the most complex real pages (`pypdf`, in `tmp/`) and time it. Decide as in
   *Which Poppler*: the container's emulated times are the upper bound and WSL's the lower; if they
-  don't settle it, use Graviton or leave it to Stage 14.
+  don't settle it, use Graviton or leave it to Stage 14. **Done** (2026-12-13): not settled, left
+  to Stage 14 (*Found in step 4*).
 - **SVG size.** Note the average and largest SVG size per page, separately for vector drawings and
   for scans or drawings with large raster images (which go into the SVG as base64; use the stand-in
-  scans if the owner has sent none). Compare each with
-  its PDF's size per page. A first try (2026-12-12) gave 6.8 MB for the one page of `10939-…`, a
+  scans if the owner has sent none). Compare each with its PDF's size per page. **Measured**
+  (2026-12-13, *Found in step 4*); what the sizes mean for storage, downloads and the browser cache
+  is still to note. A first try (2026-12-12) gave 6.8 MB for the one page of `10939-…`, a
   527 KB PDF; gzipped it was 558 KB, about 8%. Note each SVG's gzipped size too.
   - S3 doesn't compress, and Stage 16's image links go straight to S3, so CloudFront's automatic
     compression doesn't apply. The SVGs are smaller to store and download only if the processing
@@ -3275,7 +3390,7 @@ In this order:
     within 1 second of a zoom step, with nothing failing to draw at any zoom.
   - If either way meets the limits, Stage 17 uses it. If neither does, the SPA displays **raster
     images made on the server** instead (below).
-- **Fallback: raster images.** If the SVGs fail the check above, or the licensing answer is no,
+- **Fallback: raster images.** If the SVGs fail the check above (the licensing answer was yes),
   measure raster images made on the server, one per page, at **144 DPI**, which matches today's
   display quality: their size per page (PNG and WebP), the time to make them, and the time to show
   one in the browser.
@@ -3313,7 +3428,7 @@ cover the whole system, not just the Lambda:
 | --- | --- | --- |
 | S3 delivers the upload event and Lambda starts the run | 1–5 seconds | 15 seconds |
 | Cold start (container image with Python and Poppler); none if the Lambda is warm | 2–5 seconds | 10 seconds |
-| The run itself: the Lambda's **timeout** | Measured in Stage 13 and here | **90 seconds** |
+| The run itself: the Lambda's **timeout** | Bounded in Stage 13 (20 real pages: 39–374 s); measured here | **90 seconds** |
 | Margin | | 5 seconds |
 | **Total** | | **120 seconds** |
 
@@ -3384,6 +3499,13 @@ cover the whole system, not just the Lambda:
   several more times. Compare the logged times with the table: event delivery (the time from
   `eventTime` to the handler starting, less any cold start), the cold start (`Init Duration` in the log's
   `REPORT` line), the run, and the total. Update the estimates here and in `data-design.md`.
+  - **The run with real drawings.** Stage 13 left this to here: its bounds were 39 s (WSL, x86) to
+    374 s (arm64 emulated) for 20 pages. The fixture's pages are simple, so also upload
+    `tests/fixtures/pdfs/samples/composite-20-slowest-pages.pdf` (20 of the slowest real pages,
+    6.4 MB; not committed), warm and cold. It must reach `ready` within the 80 seconds of run time,
+    with the time per page logged. If it doesn't, change the allowances above, P-4 and
+    `data-design.md` (for example more memory, which gives Lambda more CPU, or rendering pages in
+    parallel), before going on.
 
 ---
 
