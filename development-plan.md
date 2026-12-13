@@ -3023,7 +3023,8 @@ file), logging each step and the project's details.
 
 ## Stage 13: PDF-to-SVG rendering spike (local only)
 
-**Status: not started.**
+**Status: in progress.** Done (2026-12-13): Docker with arm64 emulation, `npm ci` in the SPA, the
+licensing answer, the `.gitignore` entries, `just make-test-pdfs`. Next: step 2.
 
 **Goal:** choose the PDF-to-SVG renderer and measure the average SVG size before the processing
 code is built (P-2, DN-3, DN-12), and decide how the SPA displays drawings: from SVGs, or from
@@ -3035,8 +3036,7 @@ which stays on the server: legend reading (Stage 18), exporting the marked-up PD
 specifications (Stage 17), and symbol detection when it is added.
 
 **Before this stage:** Stage 12 is complete, so the test PDFs can be made (`just make-test-pdfs`).
-Also needed (as of 2026-12-12 the sample drawings and the SPA repository are in place; Docker, the
-SPA's packages and the licensing answer are not):
+Also needed (all in place as of 2026-12-13):
 
 - **Real sample drawings from the owner**, kept beside the fixtures in `tests/fixtures/pdfs/` (not
   committed, Stage 12). Six are there: 14 pages in all, the longest 5 pages and the largest 2.5 MB.
@@ -3044,28 +3044,44 @@ SPA's packages and the licensing answer are not):
   One (`10939-…Electrical and Drainage Layout.pdf`) has a media box whose origin isn't 0,0
   (`-1191.96 -841.86 1191.96 841.86`). None has a crop box different from its media box or a
   `/Rotate`. Note which have a legend and which are scans (raster images). Ask the owner for any
-  drawings with a crop box, rotated pages or scans; if there are none, those cases rest on the
-  generated unit tests alone, and the results say so.
+  drawings with a crop box, rotated pages or scans. Without them, crop boxes and rotation rest on
+  the generated unit tests alone, and the results say so. No unit test makes a scan, so if the owner
+  has none, the spike uses stand-in scans (below).
+- **Stand-in scans**, if the owner has no scanned drawings, so that the size, time, browser and
+  legend checks cover a page that is one large image with no text layer. Make two in WSL, from page
+  1 of `2403-12-C…` (the most complex) and of one typical sheet with a legend: render the page with
+  `pdftocairo -jpeg -r 200 -singlefile` (200 DPI, a common scanning resolution), then wrap the
+  image in a one-page PDF of the same page size in points with `reportlab`, drawn to fill the page.
+  The script goes in `take-off-backend/tmp/`; the PDFs go in `tests/fixtures/pdfs/` (not committed)
+  as `stand-in-scan-<source name>.pdf`, so `spike_render.py` and the container pick them up with
+  the rest. Check that `pdftotext` finds no words in them. A stand-in is cleaner than a real scan
+  (no noise, skew, uneven contrast or repeated JPEG compression), so OCR reads it better than it
+  would a real one, and a real scan may compress differently; the results say the scan figures come
+  from stand-ins.
 - **The SPA repository**, cloned beside `take-off-backend` (`~/dev/projects/Take-off`), for the legend
   check: it uses `renderRegionForOcr` in `src/lib/pdf/render.ts` and `ocrLegendLines` in
   `src/lib/legend/ocr.ts`. Run `npm ci` in it, so its dev server and `tesseract.js` are installed.
+  **Done** (2026-12-13): `npm ci` run; `tesseract.js` is installed.
 - **Licensing:** whoever owns licensing confirms that running Poppler (GPL) as a separate program
   inside a hosted-only service is acceptable (DN-3). Ask at the start, so the answer is back by the end
   of the stage. Give them DN-3's summary of the licence and when its duties would apply.
+  **Done** (2026-12-13): confirmed that running Poppler as a separate program in a hosted-only
+  service is acceptable. Record this with P-2 in `decisions.md` at the end of the stage.
 
 **Tools needed:**
 
 - Poppler, installed in WSL with `sudo apt install poppler-utils` (AD-21); 25.03.0 is installed.
 - Docker in WSL, to run the spike in the Lambda's base image (below), with arm64 emulation: Docker
   Desktop with WSL integration (which includes QEMU), or Docker Engine plus
-  `docker run --privileged --rm tonistiigi/binfmt --install arm64`. Neither is installed yet. Check
+  `docker run --privileged --rm tonistiigi/binfmt --install arm64`. **Done** (2026-12-13): the check
+  below prints `aarch64`. Check
   with `docker run --rm --platform linux/arm64 --entrypoint python
   public.ecr.aws/lambda/python:3.13-arm64 -c "import platform; print(platform.machine())"`, which
   prints `aarch64`. The image's own entrypoint (`/lambda-entrypoint.sh`) starts the Lambda runtime
   and takes its argument as a handler name, so every command run in it, the spike's included, needs
   `--entrypoint`.
 - `tmp/` added to `take-off-backend`'s `.gitignore`, and `src/routes/tmp-*` and `static/tmp-*` to
-  the SPA's, so the scratch files can't be committed.
+  the SPA's, so the scratch files can't be committed. **Done** (2026-12-13).
 
 **Which Poppler.** The spike must measure the Poppler that Stage 14 will ship, not only the one in WSL.
 The processing Lambda uses the AWS Python 3.13 **arm64** base image (Amazon Linux 2023), whose
@@ -3146,14 +3162,17 @@ zip.
 
 In this order:
 
-1. Ask for the licensing answer (DN-3), and the owner for any further sample drawings (above).
-   Install Docker with arm64 emulation; `npm ci` in the SPA repository; the two `.gitignore`
-   entries; `just make-test-pdfs`.
+1. Ask for the licensing answer (DN-3), and the owner for any further sample drawings (above),
+   scans included.
+   Install Docker with arm64 emulation; `npm ci` in the SPA repository; the `.gitignore`
+   entries in both repositories (*Tools needed*); `just make-test-pdfs`. (2026-12-13: all done except
+   the request for further sample drawings.)
 2. `render.py`, `spike_render.py` and the unit tests; `just check`; commit and push.
 3. Find out how Poppler goes into the Lambda base image; write the scratch Dockerfile.
-4. Run the spike in WSL and in the container. Do the manual / sanity checks below.
+4. If the owner has sent no scans, make the stand-in scans (above), in WSL. Run the spike in WSL
+   and in the container. Do the manual / sanity checks below.
 5. Record the results and update the plan (the last check below). Delete the scratch files in
-   `take-off-backend/tmp/` and the SPA's scratch route.
+   `take-off-backend/tmp/`, the stand-in scans and the SPA's scratch route.
 
 **Automated tests**
 
@@ -3203,7 +3222,8 @@ In this order:
     its lines. (`pdftotext` doesn't apply `/Rotate`; none of the samples is rotated.) Compare them
     with both OCR readings. Stage 18 reads the text layer first and uses OCR only where the column
     has no text, so note any legend where the text layer is missing or worse (text drawn as
-    outlines, or a scan).
+    outlines, or a scan). For a scan (or stand-in) the text layer should be empty, so the OCR
+    readings are the only ones; compare them with the labels read from the original vector page.
   - **Page segmentation.** `ocrLegendLines` passes `tessedit_pageseg_mode: "6"` in the third argument
     of `Tesseract.recognize`. In tesseract.js 7 (the SPA has `^7.0.0`) that argument is passed to
     `createWorker` as worker options, and the worker's Tesseract parameters start empty, so mode 6 is
@@ -3224,7 +3244,8 @@ In this order:
   *Which Poppler*: the container's emulated times are the upper bound and WSL's the lower; if they
   don't settle it, use Graviton or leave it to Stage 14.
 - **SVG size.** Note the average and largest SVG size per page, separately for vector drawings and
-  for scans or drawings with large raster images (which go into the SVG as base64). Compare each with
+  for scans or drawings with large raster images (which go into the SVG as base64; use the stand-in
+  scans if the owner has sent none). Compare each with
   its PDF's size per page. A first try (2026-12-12) gave 6.8 MB for the one page of `10939-…`, a
   527 KB PDF; gzipped it was 558 KB, about 8%. Note each SVG's gzipped size too.
   - S3 doesn't compress, and Stage 16's image links go straight to S3, so CloudFront's automatic
@@ -3248,8 +3269,8 @@ In this order:
   - **Measure**, for `2403-12-C…` (130,533 elements, the most complex) and one typical sheet, in
     Chrome on an ordinary laptop, at device pixel ratio 1 and 2: the time to a first view at zoom 1;
     the time to a sharp view after a zoom step, up to zoom 4; scrolling at zoom 4; and the memory
-    used (the browser's task manager). Do the same for pdf.js drawing the same pages as the SPA does
-    now, for comparison.
+    used (the browser's task manager); and the same for one scan (or stand-in) at zoom 1 and 4. Do
+    the same for pdf.js drawing the same pages as the SPA does now, for comparison.
   - **Agree the limits before measuring.** Suggested: a first view within 2 seconds, and a sharp view
     within 1 second of a zoom step, with nothing failing to draw at any zoom.
   - If either way meets the limits, Stage 17 uses it. If neither does, the SPA displays **raster
@@ -4403,7 +4424,7 @@ the assumption is given; confirm it, or change the plan. When a decision is made
 
 | # | Decision | Needed by | Current assumption / options | Notes |
 | --- | --- | --- | --- | --- |
-| DN-3 | **PDF-to-SVG library** (P-2) | End of Stage 13 (before Stage 14) | Poppler `pdftocairo -svg`. | Poppler is GPL: its core is "GPL v2 or GPL v3" (a fork of Xpdf), and Poppler's own contributions are GPL v2+. The GPL charges no fee and allows commercial use. Its duty to share source applies only when Poppler is **distributed**: here it runs in the processing and legend Lambdas in this project's own AWS account, and users receive only its output (SVG, PNG, text), which the GPL doesn't cover. It is run as a separate program (a subprocess), not linked into this project's code, so that code isn't a derivative work even if both were distributed. This would change if Poppler were ever shipped to customers (a desktop or on-premises version, a container image handed over, or a WebAssembly build in the SPA), which would oblige providing Poppler's source with any changes, or if it were linked into this project's code. `poppler-data` is left out of the images, because it includes one AGPL-3+ file (Stage 13). Its dependencies (Cairo: LGPL or MPL; FreeType) add no duties for a hosted service. Confirm this with whoever owns licensing. If it is refused, the plan falls back to raster images made with pypdfium2 (Apache 2.0 / BSD), and Stage 18 reads text with it instead of `pdftotext`. Java or Rust options would change AD-4. |
+| DN-3 | **PDF-to-SVG library** (P-2) | End of Stage 13 (before Stage 14) | Poppler `pdftocairo -svg`. | Poppler is GPL: its core is "GPL v2 or GPL v3" (a fork of Xpdf), and Poppler's own contributions are GPL v2+. The GPL charges no fee and allows commercial use. Its duty to share source applies only when Poppler is **distributed**: here it runs in the processing and legend Lambdas in this project's own AWS account, and users receive only its output (SVG, PNG, text), which the GPL doesn't cover. It is run as a separate program (a subprocess), not linked into this project's code, so that code isn't a derivative work even if both were distributed. This would change if Poppler were ever shipped to customers (a desktop or on-premises version, a container image handed over, or a WebAssembly build in the SPA), which would oblige providing Poppler's source with any changes, or if it were linked into this project's code. `poppler-data` is left out of the images, because it includes one AGPL-3+ file (Stage 13). Its dependencies (Cairo: LGPL or MPL; FreeType) add no duties for a hosted service. Confirmed by whoever owns licensing on 2026-12-13; DN-3 stays open until Stage 13's measurements choose the renderer. If it had been refused, the plan falls back to raster images made with pypdfium2 (Apache 2.0 / BSD), and Stage 18 reads text with it instead of `pdftotext`. Java or Rust options would change AD-4. |
 | DN-4 | **Domain names**: the prod domain, and a separate non-production domain for test (and later, if wanted, dev) | Stage 23 (register both before it starts) | Stages 1–22 use the CloudFront and Cognito default domains; Stage 23 adds `<domain>` for prod and `<nonprod-domain>` for test, as in its domain pattern. | Affects CORS origins, Cognito callback URLs, Google/Facebook redirect URLs, and SES (AD-27). Prod should open to users only after Stage 23, because the site origin changes. |
 | DN-10 | **Project name rules** and **maximum projects per user** | Stage 9 | 1–100 characters, any printable characters; no project limit. | A limit keeps `projects.json` small and fast to rewrite. |
 | DN-11 | **JSON data file names and schemas** | Stage 11 | Accept any JSON object up to 1 MB until schemas are supplied. | Must come from the front-end team. Without schemas the API checks only size and JSON syntax. |
