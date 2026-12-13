@@ -17,9 +17,13 @@ Decisions that must still be made, and the stage each one blocks, are listed in
 ## Assumptions
 
 - **PDF rendering:** Poppler `pdftocairo -svg` (P-2 option 1), called from the Python processing
-  Lambda, which runs as a container image. Stage 13 confirms or replaces this choice. P-2
-  options 2 and 3 are Java and Rust, so choosing either would change AD-4 (Python for Lambda
-  code) and Stages 14–15.
+  Lambda, which runs as a container image. The SVGs are only for display; legends, specifications
+  and (later) symbol detection use the PDF, which stays on the server. Stage 13 confirms or replaces
+  this choice. If the browser draws large SVGs too slowly, or Poppler's licence is refused, the
+  fallback is a raster image per page at 144 DPI (Poppler, or pypdfium2 if the licence is refused).
+  P-2 options 2 and 3 are Java and Rust, so choosing either would change AD-4 (Python for Lambda
+  code) and Stages 14–15. The options are compared in
+  [`.reports/pdf-rendering-options.md`](.reports/pdf-rendering-options.md).
 - **Region:** `eu-west-2` for every environment (NF-6, AD-15). Set in
   `infra/takeoff_infra/config.py` and checked by tests.
 - **AWS account:** `303770518256`, shared by dev, test and prod (AD-14). Set in
@@ -3019,43 +3023,260 @@ file), logging each step and the project's details.
 
 ## Stage 13: PDF-to-SVG rendering spike (local only)
 
-**Goal:** choose the PDF-to-SVG renderer and measure the average SVG size before the processing
-code is built (P-2). Nothing is deployed.
+**Status: not started.**
 
-**Tools needed:** Poppler, installed in WSL with `sudo apt install poppler-utils` (AD-21). Note
-its version (`pdftocairo -v`) with the results, because SVG output and speed can change
-between Poppler versions.
+**Goal:** choose the PDF-to-SVG renderer and measure the average SVG size before the processing
+code is built (P-2, DN-3, DN-12), and decide how the SPA displays drawings: from SVGs, or from
+raster images if the browser draws large SVGs too slowly. Nothing is deployed. The options and the
+first measurements are in [`.reports/pdf-rendering-options.md`](.reports/pdf-rendering-options.md).
+
+**What the images are for.** The SVGs are only for display. Everything else is taken from the PDF,
+which stays on the server: legend reading (Stage 18), exporting the marked-up PDF and reading
+specifications (Stage 17), and symbol detection when it is added.
+
+**Before this stage:** Stage 12 is complete, so the test PDFs can be made (`just make-test-pdfs`).
+Also needed (as of 2026-12-12 the sample drawings and the SPA repository are in place; Docker, the
+SPA's packages and the licensing answer are not):
+
+- **Real sample drawings from the owner**, kept beside the fixtures in `tests/fixtures/pdfs/` (not
+  committed, Stage 12). Six are there: 14 pages in all, the longest 5 pages and the largest 2.5 MB.
+  All six have real text (81 to 3,135 words on page 1), legends included.
+  One (`10939-…Electrical and Drainage Layout.pdf`) has a media box whose origin isn't 0,0
+  (`-1191.96 -841.86 1191.96 841.86`). None has a crop box different from its media box or a
+  `/Rotate`. Note which have a legend and which are scans (raster images). Ask the owner for any
+  drawings with a crop box, rotated pages or scans; if there are none, those cases rest on the
+  generated unit tests alone, and the results say so.
+- **The SPA repository**, cloned beside `take-off-backend` (`~/dev/projects/Take-off`), for the legend
+  check: it uses `renderRegionForOcr` in `src/lib/pdf/render.ts` and `ocrLegendLines` in
+  `src/lib/legend/ocr.ts`. Run `npm ci` in it, so its dev server and `tesseract.js` are installed.
+- **Licensing:** whoever owns licensing confirms that running Poppler (GPL) as a separate program
+  inside a hosted-only service is acceptable (DN-3). Ask at the start, so the answer is back by the end
+  of the stage. Give them DN-3's summary of the licence and when its duties would apply.
+
+**Tools needed:**
+
+- Poppler, installed in WSL with `sudo apt install poppler-utils` (AD-21); 25.03.0 is installed.
+- Docker in WSL, to run the spike in the Lambda's base image (below), with arm64 emulation: Docker
+  Desktop with WSL integration (which includes QEMU), or Docker Engine plus
+  `docker run --privileged --rm tonistiigi/binfmt --install arm64`. Neither is installed yet. Check
+  with `docker run --rm --platform linux/arm64 --entrypoint python
+  public.ecr.aws/lambda/python:3.13-arm64 -c "import platform; print(platform.machine())"`, which
+  prints `aarch64`. The image's own entrypoint (`/lambda-entrypoint.sh`) starts the Lambda runtime
+  and takes its argument as a handler name, so every command run in it, the spike's included, needs
+  `--entrypoint`.
+- `tmp/` added to `take-off-backend`'s `.gitignore`, and `src/routes/tmp-*` and `static/tmp-*` to
+  the SPA's, so the scratch files can't be committed.
+
+**Which Poppler.** The spike must measure the Poppler that Stage 14 will ship, not only the one in WSL.
+The processing Lambda uses the AWS Python 3.13 **arm64** base image (Amazon Linux 2023), whose
+Poppler, if its packages have it at all, may be a different and older version, and whose CPU is
+slower than a developer machine. So this stage:
+
+- finds out how Poppler gets into that image (the distribution's package, or built from source in a
+  multi-stage Dockerfile), and which version that gives;
+- installs only Poppler's programs and the libraries they need, **without `poppler-data`** (its
+  encoding data for Chinese, Japanese and Korean text, which English drawings don't need). That
+  package includes one file under the AGPL-3+ (`Identity-UTF16-H`, from Ghostscript), and leaving it
+  out keeps every part of Poppler in the image under the GPL (DN-3). With `dnf`, use
+  `--setopt=install_weak_deps=False`; with a build from source, don't install the data. Check the
+  image afterwards (no `/usr/share/poppler/`), and note in the results that it is left out;
+- writes a scratch Dockerfile in `tmp/` (not committed) from that base image with that Poppler, and
+  runs the spike inside it as well as in WSL. arm64 can run under emulation (`docker run --platform
+  linux/arm64`, with QEMU), which is slower than Graviton, so emulated times are an upper bound; WSL
+  times on x86 are a lower bound. If the two bounds don't settle whether 20 pages fit in 80 seconds, run
+  the timings on a Graviton machine (for example a short-lived arm64 EC2 instance or CodeBuild) or leave
+  the answer to Stage 14's measurements, saying so in the results.
+- takes the **peak memory** from WSL (and Graviton, if used), not from the emulated container. Under
+  QEMU `ru_maxrss` is the emulator's, which is larger than `pdftocairo`'s own. The container gives
+  the Lambda's Poppler version, its output, and the upper bound on time.
+
+Note the Poppler version (`pdftocairo -v`) and the CPU with every result, because SVG output and speed
+can change between Poppler versions.
+
+**Page box and size.** pdf.js, which the SPA uses now, sizes a page from its **crop box**
+(`page.getViewport`), and the SPA's markup is stored in that page's canvas pixels. `pdftocairo -svg`
+uses the crop box too, and applies `/Rotate`. (Its `-cropbox` option is for the image formats only:
+with `-svg` it exits with an error. Checked with Poppler 25.03.0 on 2026-12-12: a page cropped to
+100,100–600,400 gives a 500 × 300 SVG, shifted to match; a `/Rotate 90` page gives width and height
+swapped; `10939-…` gives 2383.92 × 1683.72.) So `render_page` calls plain `pdftocairo -svg`, and the
+checks below confirm that each SVG's width and height, in points, are pdf.js's page size, including
+pages with `/Rotate` and pages whose box doesn't start at 0,0, and that the drawing is in the same
+place. Stage 17 depends on this: it takes the page size from the SVG and keeps the
+markup's coordinates.
 
 **Python files**
 
-- `lambdas/processing/render.py`: `render_page(pdf_path, page, out_path, timeout)` that wraps
-  `pdftocairo -svg -f n -l n`, and stops it and raises an error if it takes longer than `timeout`
-  seconds; and `count_pages(pdf_path)`.
-- `scripts/dev/spike_render.py`: renders every fixture (generated in Stage 12) and prints
-  time per page, SVG size per page, and peak memory.
+- `lambdas/processing/__init__.py` (empty), and `processing` added to ruff's `known-first-party` in
+  `pyproject.toml`.
+- `lambdas/processing/render.py`:
+  - `count_pages(pdf_path, timeout)` runs Poppler's `pdfinfo` and reads its `Pages:` line (`pypdf` is
+    in the `dev` group only, so it isn't in the Lambda).
+  - `svg_command(pdf_path, page, out_path)` returns the command: `pdftocairo -svg -f n -l n`, with
+    the two paths.
+  - `render_page(pdf_path, page, out_path, timeout)` runs `svg_command`'s command.
+  - Both stop the program and raise `RenderTimeout` if it takes longer than `timeout` seconds
+    (`subprocess.run(..., timeout=...)`, which kills it). Both raise `InvalidPdf` with Poppler's message
+    when Poppler can't read the file: corrupt, empty, not a PDF, or password-protected. (Poppler exits
+    with 1 and a message for each of these four fixtures, from `pdfinfo` and from `pdftocairo`.)
+- `scripts/dev/spike_render.py`: renders every fixture and every real sample drawing, in WSL or in
+  the scratch container. If any fixture is missing it makes them first (`make_test_pdfs()`, as the
+  tests' `test_pdfs` fixture does), importing it only then: it needs `reportlab`, which is in the
+  `dev` group and not in the container, so the fixtures are made in WSL (step 1) before the container
+  runs. In the container the repository is mounted and the script run with
+  `docker run --rm --platform linux/arm64 -v "$PWD":/work -w /work -e PYTHONPATH=lambdas:.
+  --entrypoint python <image> scripts/dev/spike_render.py`, so `processing.render` imports as in the
+  tests. It uses only the standard library and `render.py`.
+  - It prints for each file its size and page count, and for each page the time, the SVG size and
+    the peak memory. It also prints each file's total time, including `count_pages` and each page's
+    separate run of `pdftocairo`, which reads the PDF again every time.
+  - Peak memory is that of each `pdftocairo` process, not that of Python. `render_page` uses
+    `subprocess.run`, which discards the child's resource use, so for each page the script runs
+    `svg_command`'s command itself, the same command the Lambda runs: it starts it with
+    `subprocess.Popen` and waits with `os.wait4(pid, 0)`, whose `ru_maxrss` (KB on Linux) is that one
+    process's, and times it. (`getrusage(RUSAGE_CHILDREN)` won't do: it gives the largest of all
+    children so far, so every page after the largest would show the same figure. Nor is
+    `/usr/bin/time` a shortcut: it isn't installed in WSL, and may not be in the image.)
+
+**Bundling.** The API Lambda's zip copies all of `lambdas/` (`infra/takeoff_infra/bundling.py`), so
+`processing/` goes into it too, and its asset hash changes, so the next `just deploy dev` updates the
+API Lambda's code. This is harmless. Stage 14 decides whether to leave `processing/` out of the API's
+zip.
 
 **AWS resources:** none.
 
+In this order:
+
+1. Ask for the licensing answer (DN-3), and the owner for any further sample drawings (above).
+   Install Docker with arm64 emulation; `npm ci` in the SPA repository; the two `.gitignore`
+   entries; `just make-test-pdfs`.
+2. `render.py`, `spike_render.py` and the unit tests; `just check`; commit and push.
+3. Find out how Poppler goes into the Lambda base image; write the scratch Dockerfile.
+4. Run the spike in WSL and in the container. Do the manual / sanity checks below.
+5. Record the results and update the plan (the last check below). Delete the scratch files in
+   `take-off-backend/tmp/` and the SPA's scratch route.
+
 **Automated tests**
 
-- Unit (`tests/unit/test_render.py`, needs Poppler installed or the container image): page
-  count is correct; each page gives a well-formed SVG; corrupt and non-PDF files raise a clear
-  `InvalidPdf` error; a page that takes longer than its timeout is stopped.
+- Unit (`tests/unit/test_render.py`). These need Poppler. If `pdftocairo` or `pdfinfo` isn't on the
+  `PATH` they **fail** with a message saying to install `poppler-utils`, because WSL is the supported
+  set-up (AD-21). They aren't skipped, which would let `just check` pass without them.
+  - `count_pages` gives 1, 4, 20 and 21 for the page fixtures.
+  - Each page of `pages-4.pdf` gives a well-formed SVG (it parses as XML, and its root is `<svg>`).
+  - The SVG's width and height are the page's crop box, in points. Three generated cases check this:
+    a page whose crop box is smaller than its media box, a page with `/Rotate 90` (width and height
+    swapped), and a page whose media box doesn't start at 0,0 (as one real drawing's does). All are
+    made with `pypdf` from `pages-1.pdf`, in the test. For the crop box and the offset media box, the
+    test also checks that a line at a known point of the page is at the expected place in the SVG.
+  - `corrupt.pdf`, `empty.pdf`, `not-a-pdf.pdf` and `password.pdf` each raise `InvalidPdf`, from
+    `count_pages` and from `render_page`.
+  - A run that takes longer than its timeout is stopped and raises `RenderTimeout`: `render_page` on
+    `pages-4.pdf` with a timeout of 0.001 seconds. The test also checks that no `pdftocairo` process is
+    left running.
 
 **Manual / sanity checks**
 
-- Visually compare SVG output with the original PDFs for the real sample drawings.
-- Legend reading: from Stage 17 the SPA reads legends from the SVG instead of the PDF, so check
-  it now. For each real sample drawing with a legend, read the legend in the current SPA (pdf.js)
-  and note the labels. Then draw the same region of that page's SVG at 288 DPI in a browser, as
-  the SPA will, and read it with Tesseract.js using the SPA's settings. The labels should be as
-  good: no more misread or missing labels. If small text comes out worse, try the renderer's
-  options before moving on, because Stage 17 depends on it.
-- Compare the time for 20 pages with the 80 seconds the Lambda has in Stage 14 (an average of 4
-  seconds a page, including reading the PDF and saving the images). A developer machine may be faster
-  than the Lambda, so a result near the limit is a warning.
-- Record the results (quality, legend reading, time per page, average SVG size) in
-  `decisions.md`, and move P-2 to a confirmed decision or to the fallback.
+- **Quality.** Compare each real sample drawing's SVG pages by eye with the PDF in a browser. Look at
+  fine lines, hatching, small text, and any raster images. Note any differences, and whether they
+  matter for take-off work.
+- **Page size and position.** For each real sample drawing, compare each SVG's width and height with
+  pdf.js's page size (`page.getViewport({ scale: 1 })` in the SPA). Overlay the SVG on the pdf.js
+  rendering at the same scale and check that they line up. Drawings with a crop box, rotation or a
+  box that doesn't start at 0,0 (`10939-…`) matter most.
+- **Legend reading.** From Stage 17 the SPA reads legends from the SVG instead of the PDF, so check
+  it now, with a scratch page in the SPA: a SvelteKit route, `src/routes/tmp-legend-check/+page.svelte`
+  (not committed), served by its dev server (`npm run dev`), so it can import `tesseract.js` and
+  `pdfjs-dist` as the SPA does. Copy the SVGs and PDFs into its `static/tmp-svg/` (not committed).
+  The root layout shows no page until the user is signed in, so run the SPA on `localhost:5173`
+  against dev and sign in, as in Stage 12's checks.
+  - For each real sample drawing with a legend, read the legend in the current SPA (pdf.js) and note
+    the labels and the region (`rect`, in 288 DPI canvas pixels). To read `rect`, set a breakpoint at
+    the `renderRegionForOcr` call in `src/routes/+page.svelte` (the legend scan) and copy `textRect`.
+  - In the scratch page, draw the same region from that page's SVG as `renderRegionForOcr` does: a
+    canvas the region's size, translated by `-rect.x, -rect.y`, with the SVG drawn as an image at 4
+    times its size in points (288 DPI). Read it with Tesseract.js exactly as `ocrLegendLines` does,
+    including its line cleaning.
+  - The labels should be as good: no more misread or missing labels. If small text comes out worse,
+    try the renderer's options before moving on, because Stage 17 depends on it.
+  - **Text layer.** Also read each legend's names column from the PDF's own text, in WSL:
+    `pdftotext -cropbox -bbox-layout -f n -l n` gives each word with its box, in points from the crop
+    box's top left, and the words whose boxes fall inside the column (its `rect` divided by 4) are
+    its lines. (`pdftotext` doesn't apply `/Rotate`; none of the samples is rotated.) Compare them
+    with both OCR readings. Stage 18 reads the text layer first and uses OCR only where the column
+    has no text, so note any legend where the text layer is missing or worse (text drawn as
+    outlines, or a scan).
+  - **Page segmentation.** `ocrLegendLines` passes `tessedit_pageseg_mode: "6"` in the third argument
+    of `Tesseract.recognize`. In tesseract.js 7 (the SPA has `^7.0.0`) that argument is passed to
+    `createWorker` as worker options, and the worker's Tesseract parameters start empty, so mode 6 is
+    ignored and Tesseract's default, mode 3 (automatic), is used. Run both readings a second time with
+    mode 6 in effect: `createWorker("eng")`, then `worker.setParameters({ tessedit_pageseg_mode: "6"
+    })` before `worker.recognize` (the `recognize` shortcut can't set it). Note whether it reads
+    better, and raise it in the SPA repository. Stage 18 then uses whichever mode reads better, and
+    says so.
+  - **Rotation** needs no separate check. `renderRegionForOcr` calls `getViewport({ scale })`
+    without a rotation, but pdf.js then uses the page's own `/Rotate`, the same one that
+    `renderPdfPageToCanvas` passes, and the SPA has no rotation of its own. So the region read is the
+    one drawn. The *Page size and position* check covers `/Rotate` for the SVG.
+- **Time.** Compare each file's total time with the 80 seconds the Lambda has in Stage 14 (an
+  average of 4 seconds a page, including reading the PDF and saving the images). Use the real sample
+  drawings, not only the fixtures: the fixtures are simple, so their times say little about real
+  drawings. Note the slowest page, and the time per page and per MB. If no real drawing has close to
+  20 pages, make one from the most complex real pages (`pypdf`, in `tmp/`) and time it. Decide as in
+  *Which Poppler*: the container's emulated times are the upper bound and WSL's the lower; if they
+  don't settle it, use Graviton or leave it to Stage 14.
+- **SVG size.** Note the average and largest SVG size per page, separately for vector drawings and
+  for scans or drawings with large raster images (which go into the SVG as base64). Compare each with
+  its PDF's size per page. A first try (2026-12-12) gave 6.8 MB for the one page of `10939-…`, a
+  527 KB PDF; gzipped it was 558 KB, about 8%. Note each SVG's gzipped size too.
+  - S3 doesn't compress, and Stage 16's image links go straight to S3, so CloudFront's automatic
+    compression doesn't apply. The SVGs are smaller to store and download only if the processing
+    Lambda saves each one gzipped, with `Content-Encoding: gzip` (and `Content-Type: image/svg+xml`);
+    the browser then unzips it as it downloads, with no change to the SPA's code.
+  - Note what the sizes mean for storage, downloads and the browser cache (AD-13, DN-12). Stage 14
+    saves the SVGs gzipped, and Stage 16's browser check confirms the SPA shows them.
+- **Drawing in the browser.** This check decides whether the SPA displays drawings from SVGs.
+  - **How the SPA draws now** (SPA `main` at `ecf7177`): pdf.js renders a 36 DPI preview, then a
+    final pass at 144 DPI, stretched onto a canvas of 4 pixels per point (288 DPI), which is the
+    markup's coordinate space. Zoom (0.5× to 4×, in steps of 0.25) only scales that canvas with CSS,
+    so the drawing is sharp up to about zoom 2 on a normal screen and zoom 1 on a high-DPI (2×)
+    screen, and stretched beyond.
+  - **Two ways to draw the SVG** so that it stays sharp at every zoom, which is its advantage over a
+    raster. Try both in the scratch page:
+    - **(a)** the SVG as an `<img>` sized by CSS behind the markup, which the browser redraws at each
+      zoom. At zoom 4 on a 2× screen `2403-12-C…` is about 19,000 × 13,500 device pixels.
+    - **(b)** a canvas the size of the visible area, redrawn from the SVG at the current zoom and
+      device pixel ratio after each zoom step or scroll.
+  - **Measure**, for `2403-12-C…` (130,533 elements, the most complex) and one typical sheet, in
+    Chrome on an ordinary laptop, at device pixel ratio 1 and 2: the time to a first view at zoom 1;
+    the time to a sharp view after a zoom step, up to zoom 4; scrolling at zoom 4; and the memory
+    used (the browser's task manager). Do the same for pdf.js drawing the same pages as the SPA does
+    now, for comparison.
+  - **Agree the limits before measuring.** Suggested: a first view within 2 seconds, and a sharp view
+    within 1 second of a zoom step, with nothing failing to draw at any zoom.
+  - If either way meets the limits, Stage 17 uses it. If neither does, the SPA displays **raster
+    images made on the server** instead (below).
+- **Fallback: raster images.** If the SVGs fail the check above, or the licensing answer is no,
+  measure raster images made on the server, one per page, at **144 DPI**, which matches today's
+  display quality: their size per page (PNG and WebP), the time to make them, and the time to show
+  one in the browser.
+  - Use Poppler (`pdftocairo -png -r 144`) if the licensing answer is yes. If it is no, use
+    `pypdfium2` (PDFium, Chrome's PDF engine; Apache 2.0 / BSD), added to the `dev` group for the
+    spike, which also gives text with positions for Stage 18.
+  - A first try (2026-12-12, Poppler, WSL): 0.54 MB a page on average, 0.4–3.1 s a page, so 20 of
+    the slowest pages would take about 62 of the 80 seconds.
+  - Note what a raster gives up: the drawing is no sharper than today when zoomed. Sharper zoom
+    would need higher resolutions or tiles, which take longer to make.
+- **Record the results and update the plan.** Record quality, page size, legend reading, time per
+  page, peak memory, SVG size, the browser drawing times and the Poppler versions in `decisions.md`.
+  Move P-2 to a confirmed decision or to the fallback, with the licensing answer.
+  - Record the **display decision**: SVGs drawn by way (a) or (b), or raster images (with the
+    renderer and format). Update Stage 17's *Showing a page*, and, for raster images, Stage 14's
+    renderer and file format, Stage 16's tests and Stage 17's image cache.
+  - Record which legends the text layer read, and which needed OCR, for Stage 18.
+  - Remove DN-3 and DN-12 from [Decisions still needed](#decisions-still-needed), and update the
+    *PDF rendering* assumption at the top of this plan.
+  - Update Stage 14's Dockerfile line with how Poppler is installed, and its version, without
+    `poppler-data`.
+  - If the times or memory don't fit, change Stage 14's time table, P-4 and `data-design.md`.
 
 ---
 
@@ -3089,12 +3310,19 @@ cover the whole system, not just the Lambda:
 
 **Python files**
 
-- `lambdas/processing/Dockerfile`: AWS Python 3.13 arm64 base image plus Poppler. Python
+- `lambdas/processing/Dockerfile`: AWS Python 3.13 arm64 base image plus Poppler, installed as
+  Stage 13 found (its scratch Dockerfile), at the version Stage 13 measured, without `poppler-data`
+  (DN-3); a manual check below confirms it. Python
   dependencies come from a `requirements.txt` exported from `uv.lock` (`uv export`, AD-18).
+- `lambdas/processing/render.py` (Stage 13) is used as it is: `count_pages` and `render_page`
+  (plain `pdftocairo -svg`, which uses the crop box), `InvalidPdf` and `RenderTimeout`. Decide here
+  whether the API Lambda's zip leaves out `processing/` (Stage 13, *Bundling*).
 - `lambdas/processing/handler.py`: handles the S3 `ObjectCreated` event; checks the key matches
   `users/{sub}/projects/{id}/pdf/{fileId}.pdf` (ignores anything else); writes
   `status: processing`; checks page count (over 20 pages or invalid PDF → `failed`, delete
-  the PDF); renders one page at a time, each with the time left (less 10 seconds) as its timeout;
+  the PDF); renders one page at a time, each with the time left (less 10 seconds) as its timeout,
+  and saves each SVG **gzipped**, with `Content-Encoding: gzip` and `Content-Type: image/svg+xml`
+  (Stage 13 measured SVGs at about 5 times their PDF's size, and gzip at about a sixth of that);
   stops and cleans up when 10 seconds are left (above); writes `status: ready` with `pages`. It logs
   the time from the event's `eventTime` (when S3 finished the upload) to the handler starting, and to
   the status being written. Unexpected errors (for example a missing object) are **not** caught, so they
@@ -3113,8 +3341,9 @@ cover the whole system, not just the Lambda:
 - Infra: `retry_attempts` is 0; timeout 90 s; memory 2048 MB; arm64; the notification
   filter is correct; IAM is scoped to this environment's bucket.
 - Unit (with moto and a fake clock):
-  - A 4-page PDF writes 4 SVGs and `ready` with `pages: 4`.
-  - 21 pages, corrupt or non-PDF: `failed`, PDF deleted, no SVGs.
+  - A 4-page PDF writes 4 SVGs and `ready` with `pages: 4`. Each is saved gzipped, with
+    `Content-Encoding: gzip` and `Content-Type: image/svg+xml`, and unzips to a well-formed SVG.
+  - 21 pages, corrupt, empty, non-PDF or password-protected: `failed`, PDF deleted, no SVGs.
   - 10 seconds left after page 2, or reached while page 3 is being rendered: SVGs deleted, `failed` with
     "took too long".
   - The times from `eventTime` are logged.
@@ -3127,6 +3356,8 @@ cover the whole system, not just the Lambda:
 **Manual / sanity checks**
 
 - Open a few generated SVGs from the S3 console and compare with the PDF.
+- Build the image locally and check `poppler-data` isn't in it: `docker run --rm --entrypoint ls
+  <image> /usr/share/poppler` fails with "No such file or directory" (DN-3).
 - Check the processing Lambda's logs show one line per page with timing.
 - **Check the time estimates.** Upload the 20-page fixture straight after a deploy (a cold start), then
   several more times. Compare the logged times with the table: event delivery (the time from
@@ -3190,14 +3421,17 @@ becomes `failed` (AD-10).
 
 - Unit: ownership check; missing image gives 404; URL expiry is 300 seconds.
 - Integration (`tests/integration/test_image_download.py`):
-  - After processing the 4-page fixture, each page URL downloads a valid SVG.
+  - After processing the 4-page fixture, each page URL downloads a valid SVG, served with
+    `Content-Encoding: gzip` and `Content-Type: image/svg+xml`.
   - The second test user gets 404 for the first user's images.
   - A direct, unsigned S3 request for the image is denied.
   - A URL used after expiry is refused (test with a short expiry setting in dev).
 
 **Manual / sanity checks**
 
-- In the browser on `localhost`, fetch an image URL from the SPA to confirm CORS for GET.
+- In the browser on `localhost`, fetch an image URL from the SPA to confirm CORS for GET, and that
+  the browser unzips the gzipped SVG: the response body is the SVG's text, and it shows when drawn
+  as an image.
 
 ---
 
@@ -3206,8 +3440,9 @@ becomes `failed` (AD-10).
 **Status: not started.**
 
 **Goal:** the SPA uploads every PDF to the server and shows the images the server made from it,
-instead of rendering PDFs in the browser (DA-4, DA-7, DA-8). Downloaded images are kept in the
-browser, so each is downloaded only once (AD-13).
+or, for a specification, the text the server read from it. No PDF is opened or kept in the browser
+(DA-4, DA-7, DA-8). Downloaded images are kept in the browser, so each is downloaded only once
+(AD-13).
 
 **Before this stage:** Stages 10 to 16 are complete: the SPA's browser storage is kept per user, and
 the API can create projects, take PDF uploads, make their images and hand out download links. Claude
@@ -3217,9 +3452,9 @@ has read and write access to the SPA repository.
 
 | Use | How | Code |
 | --- | --- | --- |
-| Show a drawing | pdf.js draws each page onto a canvas at 4 times the PDF's 72 DPI (288 DPI), in two passes; markup coordinates are stored in that canvas's pixels | `src/lib/pdf/render.ts`, `src/routes/+page.svelte` |
+| Show a drawing | pdf.js draws each page onto a canvas of 4 pixels per PDF point (288 DPI), where markup coordinates are stored: a 36 DPI preview, then a 144 DPI final pass stretched onto that canvas. Zoom (0.5× to 4×) scales the canvas with CSS and draws nothing again | `src/lib/pdf/render.ts`, `src/routes/+page.svelte`, `src/lib/zoom.ts` |
 | Read a legend | pdf.js renders the selected region at 288 DPI for Tesseract.js | `renderRegionForOcr`, `src/lib/legend/ocr.ts` |
-| Export the marked-up PDF | pdf-lib draws the markup onto the original PDF's bytes | `src/lib/pdf/exportPdf.ts` |
+| Export the marked-up PDF | pdf.js renders each page with its count marks and annotations onto a canvas (at scale 2, 144 DPI), which is saved as a JPEG; pdf-lib puts the JPEGs into a new PDF, one page each. The export is a picture of each page, not the original PDF with markup on top | `src/lib/pdf/exportPdf.ts` |
 | Keep the drawing | The draft in IndexedDB holds the PDF's bytes, under an ID made from the file's name, size and date | `src/lib/persist.ts` |
 | Read a specification | pdf.js extracts each page's text (no page is drawn) | `src/lib/pdf/extract-text.ts`, `/specification` |
 
@@ -3246,35 +3481,58 @@ has read and write access to the SPA repository.
   the user can delete it. Polling stops after 3 minutes with a message, and starts again when the
   project is opened.
 - **Showing a page.** For each page the SPA gets the image from its cache, or asks the API for a
-  download link (Stage 16) and downloads it. The SVG is drawn into the same coordinate space as now: 4
-  canvas pixels per PDF point, so markup coordinates don't change and existing tools keep working. The
-  SVG's own size (in points) gives the page size, which replaces the size read from the PDF
-  (page size detection).
+  download link (Stage 16) and downloads it. Markup keeps its coordinate space: 4 canvas pixels per
+  PDF point, so markup coordinates don't change and existing tools keep working. The SVG's own size
+  (in points) gives the page size, which replaces the size read from the PDF (page size detection).
+  This is the page's crop box, as pdf.js uses: `pdftocairo -svg` sizes the SVG from the crop box, and
+  Stage 13 checked that the sizes match, including pages with `/Rotate` and pages whose box doesn't
+  start at 0,0.
+- **Zoom.** The drawing is drawn again at each zoom level and the screen's device pixel ratio, so it
+  stays sharp up to zoom 4, which today's stretched 144 DPI picture isn't. It is drawn the way Stage
+  13 chose:
+  - **(a)** the SVG as an `<img>` sized by CSS behind the markup; or
+  - **(b)** a canvas the size of the visible area, redrawn from the SVG after each zoom step or
+    scroll.
+  
+  If Stage 13 chose raster images instead, they are shown as now, stretched by CSS zoom, and this
+  stage's SVG steps apply to them.
+- **Cutting a region** (a legend's names column, a symbol): the region is drawn from the SVG at 288
+  DPI onto a canvas of its own size, as `renderRegionForOcr` does from the PDF now.
 - **The image cache** (AD-13). Downloaded SVGs are kept in the browser, keyed by
   `{sub}/{projectId}/{fileId}/{n}`, through the storage module, and read only for the signed-in
   user's `sub`. They are kept across sign-out (Stage 8.3 already keeps this cache), removed when the
   project is deleted, and the oldest are removed if the browser runs short of space.
 - **Reading a legend** (until Stage 18 moves it to the server). The selected region of the page's
   SVG is drawn onto a canvas at the same 288
-  DPI as now, and given to Tesseract.js as before.
+  DPI as now, and given to Tesseract.js as before. If Stage 13 found that page segmentation mode 6
+  reads better than the default that is used now, it is set with `createWorker` and
+  `worker.setParameters()`.
 - **Drafts.** A draft is keyed by project and file ID instead of the file's name, size and date, and
   no longer holds the PDF's bytes. Its markup is still kept only in the browser.
 - **Old drafts.** Drafts saved before this stage hold a PDF and no project, and can't be opened from
   the server. They are deleted at start-up, as Stage 10 did with the old storage names. Only dev
   testers have used the SPA, and they are told before the deploy, so they can export anything they want
   to keep first.
-- **pdf.js** is no longer used to draw pages; it stays only if a decision below needs it.
+- **Exporting the marked-up PDF** works as now, with each page drawn from its image instead of by
+  pdf.js: the page and its count marks and annotations onto a canvas at 144 DPI, saved as a JPEG, and
+  the JPEGs put into a new PDF with pdf-lib. The export never needed the original PDF's contents, so
+  it needs no server change. (An export that keeps the original PDF's vectors, with the markup laid
+  on top on the server, would be better than today's; it isn't needed for this stage.)
+- **Specifications** are uploaded and read on the server too. A specification is uploaded to the
+  project as Stage 12 built, marked as a specification, and the processing Lambda extracts its text
+  page by page (`pdftotext`, Poppler) instead of making images. The SPA's specification page shows
+  that text, as it shows the text pdf.js extracts now.
+- **pdf.js and pdf-lib.** pdf.js is no longer used and is removed. pdf-lib stays, for the export.
 
-**Decisions for step 1** (record each in this stage before writing code):
+**Decision for step 1** (record it in this stage before writing code):
 
-- **Exporting the marked-up PDF** needs the original PDF, which is no longer in the browser. Either
-  a new API route gives the owner a short-lived download link for their PDF, like images (Stage 16;
-  a small server change, recommended, so the export stays exactly the original PDF with markup on
-  top), or the export is built from the page images instead.
-- **The specification reader** extracts text and draws no pages. Either it keeps working on the file
-  the user chooses, uploading nothing (recommended for this stage: it isn't part of a project's
-  drawing), or specifications are uploaded as a project's second PDF, which needs their text from the
-  server.
+- **Specifications:** how a specification is marked (a field in the upload request, saved in the
+  project's details); how the text is stored (`text/{fileId}.json`, one string per page, read through
+  a link like images); whether a specification may have more than DA-6's 20 pages (specifications are
+  often longer, and extracting text is much quicker than making images); and whether this stage is
+  too large with it. If it is, the specification
+  reader moves to the server in a stage of its own before Stage 20, and until then keeps working on a
+  file opened in the browser: the only exception to the goal, recorded here.
 
 **What this doesn't do.** The markup (legend, marks, measurements, areas, annotations and the Quote)
 is still kept only in the browser: Stage 20 saves it to the server as the project's JSON data files
@@ -3286,29 +3544,40 @@ waits for Stage 24.
 - A projects module (`src/lib/projects/`): the API calls above, the upload, and polling for status.
 - The image cache module, through the storage module.
 - `src/routes/+page.svelte` and its components: upload through the project, the waiting and failure
-  states, the project list, and pages drawn from SVGs; `src/lib/pdf/render.ts` replaced by drawing
-  SVGs; `renderRegionForOcr` draws from the SVG.
+  states, the project list, and pages drawn from SVGs, sharp at every zoom (*Zoom*, above);
+  `src/lib/pdf/render.ts` replaced by drawing SVGs; `renderRegionForOcr` draws from the SVG.
 - `src/lib/persist.ts` and `src/lib/session/takeoff-session.ts`: drafts keyed by project and file,
   without PDF bytes; old drafts deleted at start-up.
-- `src/lib/pdf/exportPdf.ts`: as decided in step 1.
-- `package.json`: `pdfjs-dist` removed if nothing uses it any more.
+- `src/lib/pdf/exportPdf.ts`: each page drawn from its SVG instead of by pdf.js.
+- `/specification` and `src/lib/pdf/extract-text.ts`: the specification uploaded to the project, and
+  its text read from the server (unless step 1 moves this to a stage of its own).
+- `package.json`: `pdfjs-dist` removed.
 - `docs/requirements.md` (Loading a PDF, Page Size Detection, Saving) and `CLAUDE.md` (Rendering
   Pipeline, Persistence).
 
-**Python files** (in `take-off-backend`): none, unless step 1 chooses the PDF download link, which
-adds that route and its tests to `lambdas/api/` as Stage 16 did for images. **AWS resources:** none
-(the data bucket's CORS already allows the site's origin for uploads and downloads, Stages 12 and 16).
+**Python files** (in `take-off-backend`), for specifications (unless step 1 moves them to a stage of
+their own):
+
+- `lambdas/api/pdfs.py`: the upload request can mark the file as a specification, saved with the
+  file in the project's details.
+- `lambdas/processing/handler.py`: for a specification, extracts each page's text with `pdftotext`
+  into `text/{fileId}.json` instead of making images, then writes `ready`.
+- `lambdas/api/`: a route giving a short-lived download link to that text, as Stage 16 does for
+  images.
+
+**AWS resources:** none new. The processing Lambda's role also writes `text/`; the data bucket's CORS
+already allows the site's origin for uploads and downloads (Stages 12 and 16).
 
 In this order:
 
-1. Check the table of PDF uses against the SPA's `main`. Settle the two decisions and write them in
-   this stage.
-2. `take-off-backend`, only if the PDF download link was chosen: the route and its tests;
-   `just check`; commit and push; `just deploy dev`.
+1. Check the table of PDF uses against the SPA's `main`. Settle the decision and write it in this
+   stage.
+2. `take-off-backend`, for specifications: the changes above and their tests; `just check`; commit
+   and push; `just deploy dev`.
 3. In the SPA repository, on a branch: the changes above and their tests. Tell the dev testers that
    drafts saved before this change will be deleted. Open a pull request, which runs `check`, and merge
    it when it passes. The push to `main` deploys the SPA to dev.
-4. `just integration dev` (if step 2 ran), then the manual / sanity checks below.
+4. `just integration dev`, then the manual / sanity checks below.
 
 **Automated tests**
 
@@ -3319,13 +3588,19 @@ In this order:
     minutes;
   - a page shown from an SVG has the same coordinate space as before (4 pixels per point), so a mark
     placed at a point is drawn at the same place, and the page size comes from the SVG;
+  - zoom: after a zoom step the drawing is drawn at the zoom level times the device pixel ratio, up to
+    zoom 4;
   - the image cache: a cached page makes no request; keys hold the signed-in `sub`; another `sub`'s
     entries are never read; deleting a project removes its entries;
-  - legend OCR gets a 288 DPI image of the selected region;
+  - legend OCR gets a 288 DPI image of the selected region, including on a page with `/Rotate`;
   - drafts hold no PDF bytes, and old drafts are deleted at start-up;
-  - export, as decided in step 1.
-- Integration (`take-off-backend`, only with the PDF download link): as Stage 16's image tests, for
-  the PDF.
+  - export draws each page from its SVG, with its marks, and gives one PDF page per drawing page;
+  - no code imports `pdfjs-dist`, and `package.json` doesn't list it;
+  - the specification page shows the text the server returns.
+- Unit (`take-off-backend`): a specification's upload is marked as one; the processing Lambda writes
+  its text, one string per page, and no images.
+- Integration (`take-off-backend`): upload a specification fixture; its status reaches `ready` and
+  its text link returns each page's text; the second test user gets 404 for it.
 
 **Manual / sanity checks**
 
@@ -3334,8 +3609,12 @@ In this order:
   limit is checked before upload.
 - Mark up a drawing, reload: the markup is in the same places. The network panel shows no image
   downloads on the reload (the cache is used).
+- Zoom to 4 on a high-DPI screen and on a normal one: the drawing stays sharp, and each zoom step
+  draws within the limits Stage 13 agreed.
 - Read a legend from an uploaded drawing: the labels are as good as before.
-- Export the marked-up PDF, and open it.
+- Export the marked-up PDF, and open it: the pages and marks look as they did before this stage.
+- Open a specification: its text is as before, and the browser's network panel shows no PDF
+  downloaded.
 - Sign in as another user in the same browser: they don't see the first user's projects or images.
 - The SPA's existing features still work for a signed-in user (the list in Stage 7's checks, apart
   from working offline, which waits for Stage 24).
@@ -3357,9 +3636,11 @@ server has the PDF the user is marking up.
 
 - The user draws one or more boxes round the legend, and moves each box's split line between the
   symbol column on the left and the names on the right. They can also adjust the rows.
-- For each box, pdf.js draws the names column at 288 DPI and Tesseract.js reads it, with page
-  segmentation mode 6, in the browser (`src/lib/legend/ocr.ts`). Each line is cleaned of symbol
-  artefacts, short and number-only lines are dropped, and repeated names are removed.
+- For each box, pdf.js draws the names column at 288 DPI and Tesseract.js reads it in the browser
+  (`src/lib/legend/ocr.ts`). The code asks for page segmentation mode 6, but passes it as a worker
+  option, which tesseract.js 7 ignores, so Tesseract's default mode (3) is used; Stage 13 checks which
+  mode reads better. Each line is cleaned of symbol artefacts, short and number-only lines are
+  dropped, and repeated names are removed.
 - The symbol column is divided into one row per name, unless the user adjusted the rows, and each
   row's symbol is cut from the page's canvas as a PNG data URL (`symbolDataUrl`), saved in the legend
   item.
@@ -3372,13 +3653,25 @@ server has the PDF the user is marking up.
 
 - **One API call per scan.** `POST /v1/projects/{id}/files/{fileId}/legend-scan` takes the page
   number and, for each box, its rectangle, split line and any adjusted rows, in PDF points (the SPA
-  divides its canvas pixels by 4). It returns, for each box, its rows in order, each with its name,
-  its row rectangle and its symbol.
-- **On the server:** Poppler renders the names column straight from the uploaded PDF at 288 DPI
-  (`pdftocairo -png -r 288` with a crop), as pdf.js does now, so the result doesn't depend on the SVG
-  images. Tesseract (the same engine as Tesseract.js, with English data and page segmentation mode 6)
-  reads it. The line cleaning, row division and symbol cutting are moved to Python with the same
-  rules, and their SPA unit test cases move with them.
+  divides its canvas pixels by 4), on the page as the SPA draws it: from its crop box, with its
+  `/Rotate` applied, as `pdftocairo` also renders it. It returns, for each box, its rows in order,
+  each with its name, its row rectangle and its symbol, in the same coordinates.
+- **On the server, the PDF's text first.** Most drawings hold their legend as real text (all six
+  sample drawings do, Stage 13), which gives the names exactly, with no misreading. Poppler's
+  `pdftotext -cropbox -bbox-layout` lists the page's words with their boxes, in points from the crop
+  box's top left. It does **not** apply `/Rotate` (checked with Poppler 25.03.0), so for a rotated page
+  the names column's rectangle is first turned from the SPA's coordinates back to the unrotated
+  page's. The words inside the column are grouped into lines by their position, in reading order.
+- **OCR where there is no text.** If the names column holds no text (a scan, or text drawn as
+  outlines), Poppler renders it straight from the uploaded PDF at 288 DPI (`pdftocairo -png -r 288
+  -cropbox` with a crop), as pdf.js does now, so the result doesn't depend on the SVG images. The crop
+  box makes the coordinates match the SPA's, as in Stage 13. Tesseract (the same engine as
+  Tesseract.js, with English data, and the page segmentation mode that Stage 13 found reads better: 6,
+  or the default, 3, that the SPA uses now) reads it.
+- **Either way**, the same line cleaning, filters and removal of repeated names follow. They, the row
+  division and the symbol cutting are moved to Python with the same rules, and their SPA unit test
+  cases move with them. The reply says, for each box, whether its names came from the text or from
+  OCR. Symbols are always cut from the 288 DPI render.
 - **A separate Lambda.** Tesseract and Poppler are programs, so they run in a new container-image
   Lambda (`legend`), like the processing Lambda, not in the API Lambda's zip. The route goes to it
   through the same API and JWT authoriser, and it makes the same checks as the API's other routes:
@@ -3404,11 +3697,15 @@ by the `legend` Lambda. A new scan of the same page replaces that page's symbols
 
 - `lambdas/legend/handler.py`: the route; checks the caller, project, file and request; renders,
   reads and cuts; saves the symbols and returns the rows with their links.
-- `lambdas/legend/ocr.py`: runs Tesseract on a PNG and cleans its lines (moved from the SPA's
+- `lambdas/legend/text.py`: runs `pdftotext -cropbox -bbox-layout` on the page and returns the lines
+  inside a rectangle, or none, turning the rectangle for the page's `/Rotate`.
+- `lambdas/legend/ocr.py`: runs Tesseract on a PNG, for a column with no text.
+- `lambdas/legend/clean.py`: cleans and filters the lines from either (moved from the SPA's
   `cleanLegendLine` and its filters).
 - `lambdas/legend/rows.py`: divides a box's symbol column into rows, or uses the user's rows.
 - `lambdas/processing/render.py`: gains `render_region_png(pdf_path, page, rect, dpi, timeout)`.
 - The container image adds `tesseract-ocr` and its English data. Note their versions with the results.
+  Like the processing image, it leaves out `poppler-data` (DN-3). Tesseract is Apache 2.0.
 
 **AWS resources:** the `legend` Lambda (container image), its log group, and the route
 `POST /v1/projects/{id}/files/{fileId}/legend-scan`. Its role reads the user's PDFs and status files
@@ -3437,14 +3734,18 @@ if so, `just deploy-access` as `takeoff-admin`.
 
 **Automated tests**
 
-- Unit (`take-off-backend`): the line cleaning gives the same results as the SPA's test cases;
-  rows are divided as in the SPA, and adjusted rows are used as given; points are converted to
-  pixels at 288 DPI; a missing or another user's project or file gives 404; a file that isn't
-  `ready` gives 409; too many boxes or a box outside the page gives 400.
+- Unit (`take-off-backend`): a column with text gives its lines in order from the text layer, without
+  OCR, including on a page with a crop box and on a page with `/Rotate 90`; a column with no text (a
+  generated page with the legend as an image) is read by OCR; words just outside the column are left
+  out; the line cleaning gives the same results as the SPA's test cases; rows are divided as in the
+  SPA, and adjusted rows are used as given; points are converted to pixels at 288 DPI, from the crop
+  box; a missing or another user's project or file gives 404; a
+  file that isn't `ready` gives 409; too many boxes or a box outside the page gives 400.
 - Infra: the `legend` Lambda is a container image with a 25-second timeout; the route uses the JWT
   authoriser; the role can write only under `legend/`.
 - Integration (`tests/integration/test_legend_scan.py`), with a fixture PDF that has a known legend:
-  - The scan returns the fixture's names in order, and a PNG symbol for each row.
+  - The scan returns the fixture's names in order, from the text layer, and a PNG symbol for each
+    row. A second fixture, with its legend as an image, is read by OCR.
   - The second test user gets 404 for the first user's file.
   - A scan finishes within 25 seconds, and its time is logged.
 - SPA unit: *Scan legend* sends the boxes in PDF points and makes items from the reply; an API error
@@ -3454,7 +3755,8 @@ if so, `just deploy-access` as `takeoff-admin`.
 **Manual / sanity checks**
 
 - For each real sample drawing with a legend, scan it on dev and compare the names with those the SPA
-  read before this stage (Stage 13's legend check): they are as good.
+  read before this stage (Stage 13's legend check): they are as good or better, and those from the
+  text layer match the drawing exactly.
 - Note the time of a scan of one box and of several.
 - The browser's network panel shows no request to `cdn.jsdelivr.net`.
 - A re-scan keeps unchanged items and their count marks, and warns before deleting any.
@@ -4101,7 +4403,7 @@ the assumption is given; confirm it, or change the plan. When a decision is made
 
 | # | Decision | Needed by | Current assumption / options | Notes |
 | --- | --- | --- | --- | --- |
-| DN-3 | **PDF-to-SVG library** (P-2) | End of Stage 13 (before Stage 14) | Poppler `pdftocairo -svg`. | Poppler is GPL; running it as a separate program inside a hosted-only service is the basis for accepting it. Confirm this with whoever owns licensing. Java or Rust options would change AD-4. |
+| DN-3 | **PDF-to-SVG library** (P-2) | End of Stage 13 (before Stage 14) | Poppler `pdftocairo -svg`. | Poppler is GPL: its core is "GPL v2 or GPL v3" (a fork of Xpdf), and Poppler's own contributions are GPL v2+. The GPL charges no fee and allows commercial use. Its duty to share source applies only when Poppler is **distributed**: here it runs in the processing and legend Lambdas in this project's own AWS account, and users receive only its output (SVG, PNG, text), which the GPL doesn't cover. It is run as a separate program (a subprocess), not linked into this project's code, so that code isn't a derivative work even if both were distributed. This would change if Poppler were ever shipped to customers (a desktop or on-premises version, a container image handed over, or a WebAssembly build in the SPA), which would oblige providing Poppler's source with any changes, or if it were linked into this project's code. `poppler-data` is left out of the images, because it includes one AGPL-3+ file (Stage 13). Its dependencies (Cairo: LGPL or MPL; FreeType) add no duties for a hosted service. Confirm this with whoever owns licensing. If it is refused, the plan falls back to raster images made with pypdfium2 (Apache 2.0 / BSD), and Stage 18 reads text with it instead of `pdftotext`. Java or Rust options would change AD-4. |
 | DN-4 | **Domain names**: the prod domain, and a separate non-production domain for test (and later, if wanted, dev) | Stage 23 (register both before it starts) | Stages 1–22 use the CloudFront and Cognito default domains; Stage 23 adds `<domain>` for prod and `<nonprod-domain>` for test, as in its domain pattern. | Affects CORS origins, Cognito callback URLs, Google/Facebook redirect URLs, and SES (AD-27). Prod should open to users only after Stage 23, because the site origin changes. |
 | DN-10 | **Project name rules** and **maximum projects per user** | Stage 9 | 1–100 characters, any printable characters; no project limit. | A limit keeps `projects.json` small and fast to rewrite. |
 | DN-11 | **JSON data file names and schemas** | Stage 11 | Accept any JSON object up to 1 MB until schemas are supplied. | Must come from the front-end team. Without schemas the API checks only size and JSON syntax. |
@@ -4124,6 +4426,11 @@ the assumption is given; confirm it, or change the plan. When a decision is made
 
 - A CI/CD pipeline for the server side (DN-19). It is deployed with `scripts/dev/deploy.py` from a
   developer machine. Only the SPA has a pipeline (Stage 7).
+- **Automatic detection of symbols** in drawings, to be added later. It runs on the server from the
+  uploaded PDF (its vector paths, or a raster made from it at a known DPI), not from the display
+  images, so the display format doesn't limit it. Stage 18's legend symbols would be its templates.
+- An export that keeps the original PDF's vectors, with the markup laid on top on the server. The
+  export stays as today's: a JPEG of each page with its marks (Stage 17).
 - The SPA's own features, apart from sign-in, sign-out and API calls (Stage 8). Each later stage's
   front-end work, such as projects and uploads, is planned in the SPA repository.
 - GDPR export and account deletion (DN-18), and backups beyond 30-day S3 versioning and the users
