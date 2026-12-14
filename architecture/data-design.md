@@ -3,7 +3,7 @@
 How project data is stored in S3 and authorised users in DynamoDB, and how the web app and server
 work with them. Covers requirements DA-1 to DA-8 and AZ-1 to AZ-5 in
 [`../high-level-requirements.md`](../high-level-requirements.md)
-and decisions AD-3, AD-6 to AD-12, AD-25 and AD-32 to AD-35 in [`decisions.md`](decisions.md).
+and decisions AD-3, AD-6 to AD-12, AD-25, AD-32 to AD-35, AD-41 and AD-42 in [`decisions.md`](decisions.md).
 
 ## S3 layout (data bucket)
 
@@ -13,7 +13,8 @@ users/{sub}/
 └── projects/{projectId}/                # one folder per project
     ├── pdf/{fileId}.pdf                 # uploaded PDFs, normally 1–2, not limited (≤ 20 MB each)
     ├── images/{fileId}/status.json      # processing status for that PDF
-    ├── images/{fileId}/{n}.svg          # one SVG per PDF page (n = 1, 2, …)
+    ├── images/{fileId}/{n}.svg          # one SVG per PDF page (n = 1, 2, …), gzipped
+    ├── images/{fileId}/{n}.png          # one 36 DPI PNG preview per page (AD-42)
     └── data/{name}.json                 # 2–3 structured data files from the app
 ```
 
@@ -230,14 +231,14 @@ sequenceDiagram
     S3-->>Proc: ObjectCreated event (key starts users/ and ends .pdf)
     Proc->>Proc: check the key is users/{sub}/projects/{id}/pdf/{fileId}.pdf (ignore any other)
     Proc->>S3: write images/{fileId}/status.json (processing)
-    Proc->>S3: read PDF, write images/{fileId}/{n}.svg
+    Proc->>S3: read PDF, write images/{fileId}/{n}.svg and {n}.png
     Proc->>S3: write status.json (ready or failed)
     loop until ready or failed
         App->>API: GET /v1/projects/{id}
     end
     App->>API: GET /v1/projects/{id}/images/{fileId}/{n}
-    API-->>App: presigned GET URL (5 minutes)
-    App->>S3: download SVG
+    API-->>App: presigned GET URLs for the SVG and preview (5 minutes)
+    App->>S3: download preview, then SVG
 ```
 
 ### Delete a project
@@ -260,6 +261,6 @@ Every route needs a valid access token (401 otherwise) and an authorised user (4
 | `PATCH /v1/projects/{id}` | Rename a project. |
 | `DELETE /v1/projects/{id}` | Delete a project and all its files. |
 | `POST /v1/projects/{id}/pdfs` | Get a presigned upload for a new PDF. |
-| `GET /v1/projects/{id}/images/{fileId}/{n}` | Get a short-lived download URL for an image. |
+| `GET /v1/projects/{id}/images/{fileId}/{n}` | Get short-lived download URLs for a page's SVG and its preview. |
 | `GET /v1/projects/{id}/data/{name}` | Read a JSON data file. |
 | `PUT /v1/projects/{id}/data/{name}` | Save a JSON data file (validated on the server, at most 1 MB). |

@@ -68,13 +68,13 @@ constraint affects which third-party software licences are acceptable.
   name of the S3 folder containing the files belonging to each project.
 - **DA-4** Each project contains:
   - **PDF files** uploaded by the user: normally one or two, but the number isn't limited;
-  - one or more **SVG image files** generated on the server (DA-7);
+  - **image files** generated on the server: for each page an SVG and a small PNG preview (DA-7);
   - two or three **JSON files** of structured data produced by the web app from user input.
 - **DA-5** Users can create projects, rename them, delete them (with all their files), and
   view their project list.
 - **DA-6** An uploaded PDF is at most **20 MB** and has at most **20 pages**.
 - **DA-7** The server generates the project's image files **from the uploaded PDF**: each page
-  of the PDF becomes **one SVG image**.
+  of the PDF becomes **one SVG image** and **one PNG preview** (AD-41, AD-42).
 - **DA-8** The web app downloads the generated image files using **authenticated access**:
   only the owner of a project can fetch its images.
 
@@ -165,7 +165,6 @@ decided, what it assumes until then, and lists the other open decisions: see
 | --- | --- | --- | --- |
 | Project name rules, and the maximum number of projects per user. | DA-3, DA-5 | DN-10 | Stage 9 |
 | Names and schemas of the JSON data files. | DA-4 | DN-11 | Stage 11 |
-| Average SVG size per page (measured in Stage 13), which decides SVG storage and download costs. | DA-7 | DN-12 | End of Stage 13 |
 | Cost targets. | | DN-15 | Stage 21 |
 | Log retention periods (the plan's assumption is in use from Stage 1). | NF-6 | DN-16 | Review in Stage 21 |
 | Availability targets, and backup and retention beyond 30-day S3 versioning and the users table's point-in-time recovery. | DA-1 | DN-17 | Stage 22 |
