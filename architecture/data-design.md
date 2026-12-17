@@ -107,20 +107,39 @@ created, renamed or deleted. Each update reads the file, changes it, and writes 
 ## Processing status (`images/{fileId}/status.json`)
 
 ```json
-{ "status": "ready", "pages": 2, "updatedAt": "2026-11-08T10:20:00Z" }
+{
+  "status": "ready",
+  "pages": 2,
+  "updatedAt": "2026-11-08T10:20:00Z",
+  "fileName": "ground-floor.pdf",
+  "sequencer": "0055AED6DCD90281E5",
+  "pdfVersion": "3HL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY"
+}
 ```
 
 `status` is `processing`, `ready` or `failed` (with an `error` message). A PDF with no status
-file yet is treated as `pending`. Only the processing Lambda writes this file, or its
-failure handler after the processing Lambda has stopped (AD-10), so there is one writer at a
-time and no conflict handling is needed.
+file yet is treated as `pending`. `fileName` is the PDF's name, percent-encoded as in its
+`x-amz-meta-filename`, so a failed file whose PDF was deleted is still listed with its name.
+`sequencer` and `pdfVersion` are the upload event's `sequencer` and the PDF's `versionId`.
+
+Only the processing Lambda writes this file, or its failure handler after the processing Lambda has
+stopped (AD-10). Even so, two runs can work on one file: an upload link can be used again while it
+lasts, and S3 can deliver an event twice. So every write is conditional (`IfNoneMatch="*"` for the
+first, `IfMatch` with the last ETag read or written after that), and **the later upload always wins**:
+a run ignores an event whose `sequencer` is no later than the status file's, takes the file over from
+an earlier one, and stops, writing and deleting nothing, when a later run has taken it. On `ready` a
+run deletes any page images above `pages`, and on `failed` all of them, so none are left from an
+earlier upload. If the file, or its project, is deleted while it is processed, the run finds the
+status file gone, deletes the page images and writes no status. The failure handler follows the same
+rules. The details are in Stages 14 and 15 of [`../development-plan.md`](../development-plan.md).
 
 ## Page limit
 
 A presigned upload can limit file size but not page count, so the 20-page limit is checked
 **in the processing Lambda, before rendering**. It opens the PDF and checks the page count 
 first. If there are more than 20 pages, or the file is not a valid PDF, it writes 
-`status: failed` with an `error` message, deletes the uploaded PDF, and generates no images.
+`status: failed` with an `error` message, deletes the uploaded PDF (that upload's version), and
+generates no images. The file is still listed, as `failed`, from its status file (below).
 
 ## Time limit
 
@@ -140,8 +159,8 @@ The estimates are confirmed or corrected in Stage 14 of
 starting a function: a start that takes longer is tried again inside the 90 seconds.
 
 - **Processing Lambda:** timeout 90 seconds. It stops when **10 seconds** are left (so up to 80
-  seconds for reading the PDF, rendering and saving), deletes any images already written for that
-  PDF, and writes `status: failed` with a "took too long" error. It checks the time left before each
+  seconds for reading the PDF, rendering and saving), writes `status: failed` with a "took too long"
+  error, and deletes the page images for that PDF. It checks the time left before each
   page, and stops a page that is still being rendered when that time comes.
 - **Crash or timeout:** if the Lambda fails without writing a status, its on-failure
   destination writes `status: failed`, so a PDF never stays in `processing`.
@@ -156,7 +175,9 @@ starting a function: a start that takes longer is tried again inside the 90 seco
 ## Finding a project's files
 
 `GET /v1/projects/{id}` checks the project is in the caller's `projects.json`, lists the
-project folder (`ListObjectsV2` on its prefix), reads each `status.json`, and returns:
+project folder (`ListObjectsV2` on its prefix), reads each `status.json`, and returns the files
+that have a PDF or a status file (a file whose PDF was deleted because it failed has only the
+status file, which gives its name; it has no images). A `failed` file also has its `error`:
 
 ```json
 {
@@ -168,6 +189,13 @@ project folder (`ListObjectsV2` on its prefix), reads each `status.json`, and re
       "fileName": "ground-floor.pdf",
       "status": "ready",
       "images": [1, 2]
+    },
+    {
+      "id": "01JC8Z9B…",
+      "fileName": "site-plan.pdf",
+      "status": "failed",
+      "error": "The PDF has 23 pages; the most is 20.",
+      "images": []
     }
   ],
   "data": ["measurements", "settings"]
@@ -261,6 +289,7 @@ Every route needs a valid access token (401 otherwise) and an authorised user (4
 | `PATCH /v1/projects/{id}` | Rename a project. |
 | `DELETE /v1/projects/{id}` | Delete a project and all its files. |
 | `POST /v1/projects/{id}/pdfs` | Get a presigned upload for a new PDF. |
+| `DELETE /v1/projects/{id}/pdfs/{fileId}` | Delete one file: its PDF, its images and its status file (Stage 17). |
 | `GET /v1/projects/{id}/images/{fileId}/{n}` | Get short-lived download URLs for a page's SVG and its preview. |
 | `GET /v1/projects/{id}/data/{name}` | Read a JSON data file. |
 | `PUT /v1/projects/{id}/data/{name}` | Save a JSON data file (validated on the server, at most 1 MB). |

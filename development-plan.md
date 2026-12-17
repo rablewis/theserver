@@ -3037,9 +3037,10 @@ file), logging each step and the project's details.
   to fit it (*Drawing in the browser*, below; *Found in step 4*).
 - **Step 5** (2026-12-14): the results are recorded (AD-41, AD-42; DN-3 and DN-12 removed) and
   Stages 14, 16, 17 and 18 updated; the scratch files deleted. **Stage 13 is complete.**
-- **Not done:** asking the owner for drawings with a crop box, rotated pages or scans (step 1).
-  Those cases rest on the unit tests and the stand-in scans measured here; Stage 14 can use real ones
-  if they come.
+- **No longer expected** (2026-12-17): further sample drawings with a crop box, rotated pages or
+  scans (step 1). The PDFs that the unit tests generate are enough for crop boxes and rotation. Scans
+  aren't expected to be common, and the quality of their SVGs is a low priority, so the stand-in scans
+  measured here are enough.
 
 **Goal:** choose the PDF-to-SVG renderer and measure the average SVG size before the processing
 code is built (P-2, DN-3, DN-12), and decide how the SPA displays drawings: from SVGs, or from
@@ -3061,11 +3062,10 @@ Also needed (all in place as of 2026-12-13):
   (`-1191.96 -841.86 1191.96 841.86`). None has a crop box different from its media box or a
   `/Rotate`. Note which have a legend and which are scans (raster images): every page of all six
   has a legend or key heading (`LEGEND`, `Electrical Legend`, `ELECTRICAL KEY`, …), and none is a
-  scan, though each holds some raster images (1 to 42 a file). Ask the owner for any
-  drawings with a crop box, rotated pages or scans. Without them, crop boxes and rotation rest on
-  the generated unit tests alone, and the results say so. No unit test makes a scan, so if the owner
-  has none, the spike uses stand-in scans (below).
-- **Stand-in scans**, if the owner has no scanned drawings, so that the size, time, browser and
+  scan, though each holds some raster images (1 to 42 a file). No further drawings with a crop box,
+  rotated pages or scans are expected (2026-12-17): crop boxes and rotation rest on the generated
+  unit tests, and the spike uses stand-in scans (below), since no unit test makes a scan.
+- **Stand-in scans**, as no scanned drawings are expected, so that the size, time, browser and
   legend checks cover a page that is one large image with no text layer. Make two in WSL, from page
   1 of `2403-12-C…` (the most complex) and of one typical sheet with a legend: render the page with
   `pdftocairo -jpeg -r 200 -singlefile` (200 DPI, a common scanning resolution), then wrap the
@@ -3393,23 +3393,21 @@ markup's coordinates.
 
 **Bundling.** The API Lambda's zip copies all of `lambdas/` (`infra/takeoff_infra/bundling.py`), so
 `processing/` goes into it too, and its asset hash changes, so the next `just deploy dev` updates the
-API Lambda's code. This is harmless. Stage 14 decides whether to leave `processing/` out of the API's
-zip.
+API Lambda's code. This is harmless. Stage 14 leaves `processing/` out of the API's zip.
 
 **AWS resources:** none.
 
 In this order:
 
-1. Ask for the licensing answer (DN-3), and the owner for any further sample drawings (above),
-   scans included.
+1. Ask for the licensing answer (DN-3).
    Install Docker with arm64 emulation; `npm ci` in the SPA repository; the `.gitignore`
-   entries in both repositories (*Tools needed*); `just make-test-pdfs`. (2026-12-13: all done except
-   the request for further sample drawings.)
+   entries in both repositories (*Tools needed*); `just make-test-pdfs`. (**Done**, 2026-12-13. Further
+   sample drawings are no longer expected, 2026-12-17.)
 2. `render.py`, `spike_render.py` and the unit tests; `just check`; commit and push. (**Done**,
    2026-12-13.)
 3. Find out how Poppler goes into the Lambda base image; write the scratch Dockerfile. (**Done**,
    2026-12-13.)
-4. If the owner has sent no scans, make the stand-in scans (above), in WSL. Run the spike in WSL
+4. Make the stand-in scans (above), in WSL. Run the spike in WSL
    and in the container. Do the manual / sanity checks below. (2026-12-13: stand-ins, spike runs,
    time, SVG size, quality, the overlay, the legend reading, the browser drawing check, and storage,
    downloads and the browser cache done. **Done**, 2026-12-14.)
@@ -3495,7 +3493,7 @@ In this order:
   to Stage 14 (*Found in step 4*).
 - **SVG size.** Note the average and largest SVG size per page, separately for vector drawings and
   for scans or drawings with large raster images (which go into the SVG as base64; use the stand-in
-  scans if the owner has sent none). Compare each with its PDF's size per page. **Measured**
+  scans). Compare each with its PDF's size per page. **Measured**
   (2026-12-13, *Found in step 4*); what the sizes mean for storage, downloads and the browser cache
   is noted (2026-12-14, *Found in step 4*). A first try (2026-12-12) gave 6.8 MB
   for the one page of `10939-…`, a
@@ -3582,9 +3580,24 @@ In this order:
 
 ## Stage 14: Image generation
 
+**Status: not started.**
+
 **Goal:** each page of an uploaded PDF of up to 20 pages becomes an SVG image and a 36 DPI PNG
 preview within 2 minutes, made in the background with its progress in a status file (DA-6, DA-7,
-NF-4, AD-7, AD-41, P-4).
+NF-4, AD-7, AD-41, P-4). A PDF that can't be processed shows as `failed`, with its file name.
+
+**Before this stage:** Stages 12 and 13 are complete. PDFs are uploaded to `pdf/{fileId}.pdf` with
+their file name, percent-encoded, in `x-amz-meta-filename` (Stage 12). `render.py` renders a page to
+SVG, and `tests/fixtures/pdfs/samples/composite-20-slowest-pages.pdf` is there for the time check
+(Stage 13). Also needed:
+
+- **Docker with arm64 emulation** (Stage 13, *Tools needed*): from this stage `just deploy dev`
+  builds the processing Lambda's arm64 image. The emulation's registration
+  (`tonistiigi/binfmt --install arm64`) is lost when WSL restarts, so check it before deploying with
+  Stage 13's command (it prints `aarch64`), and install it again if needed.
+- **No further sample drawings.** Crop boxes, `/Rotate` and boxes that don't start at 0,0 are covered
+  by the PDFs that `test_render.py` generates. Scans aren't expected to be common, and the quality of
+  their SVGs is a low priority, so none are needed.
 
 **Time limit (NF-4).** The 2 minutes run from the upload completing to the images being ready, so they
 cover the whole system, not just the Lambda:
@@ -3603,64 +3616,334 @@ cover the whole system, not just the Lambda:
   whatever the timeout is. The total time is logged, and Stage 21 adds an alarm.
 - **Cold start:** Lambda limits starting a function (its *init* phase) to 10 seconds, and the function's
   timeout doesn't include it. A start that takes longer is tried again inside the 90 seconds.
-- **The run:** the handler stops when **10 seconds** are left before the timeout, to delete the images
-  and write `status: failed`. It uses the context's remaining time, not its own clock, so a start that
-  was tried again is counted. That leaves up to 80 seconds to read the PDF, render and save.
+- **The run:** the handler stops when **10 seconds** are left before the timeout, to write
+  `status: failed` and then delete the images, so a run stopped part-way still leaves a status. It
+  uses the context's remaining time, not its own clock, so a start that was tried again is counted.
+  That leaves up to 80 seconds to read the PDF, render and save.
 - If the measurements don't fit, change the allowances here, in `data-design.md` and in P-4, keeping the
   total at 120 seconds or less.
 
+**A PDF that fails is still listed.** For a PDF of over 20 pages, or one Poppler can't read, the
+handler deletes the PDF and writes `status: failed` (`data-design.md`, *Page limit*). Until now
+`GET /v1/projects/{id}` listed only files whose PDF exists, so such a file would vanish instead of
+showing as failed. So `status.json` keeps the file's name (`fileName`, percent-encoded as in the
+PDF's metadata), and `details()` also lists a file ID that has a status file but no PDF, with the
+name, status and `error` from that file and no images. `GET /v1/projects/{id}` also returns `error`
+for every `failed` file, so the SPA can show the reason (Stage 17).
+
+**More than one run for one PDF.** An upload link can be used again in its 5 minutes, and S3 can
+deliver an event more than once, so two runs can work on the same `fileId`. Each event carries the
+upload's `versionId` (the bucket is versioned) and a `sequencer`, S3's order of the writes to one key:
+of two events for the same key, the one with the larger `sequencer` is the later upload (to compare
+them, pad the shorter on the right with zeros, then compare as strings). **The later upload always
+wins.** So:
+
+- `status.json` records the run's `sequencer` and the PDF's `versionId` (`pdfVersion`).
+- **Taking the status file.** At the start the handler reads `status.json` and keeps its ETag.
+  - If it holds a `sequencer` equal to or later than the event's, the event is a repeat, or another
+    run has the later upload, and the handler logs it and does nothing.
+  - Otherwise (no status file, or an earlier `sequencer`) it writes `processing`, conditional on what
+    it read: `IfNoneMatch="*"` if there was no status file, `IfMatch` with the ETag if there was. On
+    a 412 another run wrote the file in between: the handler reads it again and decides again by the
+    same rule, until it has written the file or found a run with an equal or later `sequencer`.
+- **Every later write of `status.json`** (`ready` or `failed`) is conditional on the ETag the run
+  last wrote (`IfMatch`). A 412 means a later run has taken the file over: this run stops at once,
+  writing and deleting nothing, because the later run makes every page again and cleans up (below).
+- **Before saving each page's images**, the handler checks the status file is still its own
+  (`head_object` with `IfMatch` set to its ETag) and stops in the same way if not. A later run writes
+  `processing` before it renders anything, and rendering a page takes longer than saving one, so an
+  earlier run can't overwrite a page the later run has saved.
+- **Pages left by an earlier upload.** An earlier upload to the same key may have made more pages, or
+  a run may have stopped part-way. So on `ready` the run lists `images/{fileId}/` and deletes every
+  page's images above `pages`, and on `failed` it deletes every page's images listed there. It keeps
+  `status.json`.
+- The handler reads the PDF **by `versionId`**, so each run renders its own upload, and deletes an
+  invalid PDF by `versionId`, so it never deletes a later upload. If the deleted version was the
+  current one and an earlier upload to the same key exists, that one becomes current again, and the
+  file is listed with its PDF and `failed`; the user uploads it again. This happens only when a link
+  is used twice.
+
+**A file or project deleted while it is processed.** Deleting a project (Stage 9), or a file (Stage
+17), deletes its PDF, its images and its `status.json`. A run working on it must not leave images
+behind or bring the file back. The bucket is versioned, so a deleted PDF's version can still be read
+by its `versionId`: what shows the file was deleted is that **the key's current version is no longer
+the event's** (`head_object` on the key without a version gives 404, a delete marker, or another
+`versionId`). So:
+
+- **At the start**, before taking the status file, the handler checks the event's version is the
+  current one. If it isn't, the file was deleted, or a later upload replaced it (whose own event
+  makes the images): the handler logs it and does nothing.
+- **Just after taking the status file** it checks again, because a delete can land between the first
+  check and the `processing` write, which would otherwise bring the file back. If the key has **no
+  current version** (404 or a delete marker), the file was deleted: it deletes the status file it
+  wrote and stops. If the key has **another current version**, a later upload replaced it: it stops
+  and leaves the status file, which the later run takes over (this run's `sequencer` is earlier).
+  Deleting it then could remove a status file the later run has already written.
+- **If the status file is gone** at a later check or write (404 from `head_object` or from the
+  conditional write), the file was deleted while the run worked: the handler deletes every page's
+  images listed under `images/{fileId}/`, writes no status, and stops.
+- A page saved between the delete and the run's next check or write is deleted then, so nothing is
+  left behind, unless the run is stopped by its timeout in between: Stage 15 writes no status for a
+  deleted file, and the page is left (Stage 21 can report such images, which have no status file).
+- Stage 17's file delete removes the PDF first, then the status file, then the images (listing
+  `images/{fileId}/`), so a run that saves a page after the images are listed always finds the
+  status file gone afterwards. A project delete removes all of them at once, which the checks above
+  also cover.
+
 **Python files**
 
-- `lambdas/processing/Dockerfile`: AWS Python 3.13 arm64 base image plus Poppler, as Stage 13's
-  scratch Dockerfile (*Found in step 3*): `dnf install -y --setopt=install_weak_deps=0
-  poppler-utils` (Amazon Linux 2023's 24.08.0, the version Stage 13 measured), then
-  `rpm -e --nodeps poppler-data`, because `poppler` requires it (AD-41); a manual check below
-  confirms it is gone. Python
-  dependencies come from a `requirements.txt` exported from `uv.lock` (`uv export`, AD-18).
+- `lambdas/common/ids.py`: imports `ulid` only inside `new_id`, so `is_valid_id`, and with it
+  `keys.py`, needs nothing outside the standard library, and the processing Lambda needs no
+  `python-ulid`.
+- `lambdas/common/keys.py`:
+  - `preview_key(sub, project_id, file_id, page)`: `images/{fileId}/{n}.png` (Stage 16 uses it too).
+  - `parse_pdf_key(key)`: `(sub, project_id, file_id)` for a key of the form
+    `users/{sub}/projects/{id}/pdf/{fileId}.pdf` with valid parts, otherwise `None`.
+  - The layout in the module's docstring adds `images/{fileId}/{n}.png`.
+- `lambdas/common/status.py`: the `status.json` model and its reads and writes.
+  - Fields: `status` (`processing`, `ready` or `failed`), `pages` (when `ready`), `error` (when
+    `failed`), `updatedAt`, `fileName`, `sequencer` and `pdfVersion` (`data-design.md`).
+  - `read(s3, bucket, key)` gives the status and its ETag, or `None` if there is no file.
+  - `write(s3, bucket, key, status, etag)` writes it with `IfNoneMatch="*"` if `etag` is `None`,
+    otherwise with `IfMatch`, and gives the new ETag. A 412 raises `StatusChanged`; a 404 (the file
+    was deleted) raises `StatusGone`.
+  - `check(s3, bucket, key, etag)`: `head_object` with `IfMatch`, raising the same errors.
+  - `is_later(a, b)`: compares two sequencers as above.
 - `lambdas/processing/render.py` (Stage 13) is used as it is: `count_pages` and `render_page`
   (plain `pdftocairo -svg`, which uses the crop box), `InvalidPdf` and `RenderTimeout`. Add
-  `render_preview`: `pdftocairo -png -r 36 -cropbox -singlefile` for one page, with the same
-  timeout and errors, and unit tests like `render_page`'s (its size is the crop box at half a pixel
-  a point, rounded). Decide here
-  whether the API Lambda's zip leaves out `processing/` (Stage 13, *Bundling*).
-- `lambdas/processing/handler.py`: handles the S3 `ObjectCreated` event; checks the key matches
-  `users/{sub}/projects/{id}/pdf/{fileId}.pdf` (ignores anything else); writes
-  `status: processing`; checks page count (over 20 pages or invalid PDF → `failed`, delete
-  the PDF); renders one page at a time, each with the time left (less 10 seconds) as its timeout,
-  and saves each SVG **gzipped**, with `Content-Encoding: gzip` and `Content-Type: image/svg+xml`
-  (Stage 13 measured SVGs at about 5 times their PDF's size, and gzip at about a sixth of that),
-  then the page's preview as `images/{fileId}/{n}.png` with `Content-Type: image/png` (not
-  gzipped; AD-42), each run with the time left as its timeout;
-  stops and cleans up when 10 seconds are left (above); writes `status: ready` with `pages`. It logs
-  the time from the event's `eventTime` (when S3 finished the upload) to the handler starting, and to
-  the status being written. Unexpected errors (for example a missing object) are **not** caught, so they
-  reach the failure path in Stage 15.
-- `lambdas/common/status.py`: the `status.json` model and writer.
-- `infra/takeoff_infra/stacks/processing.py`: processing Lambda from the container image
-  (arm64, 2 GB, 90-second timeout, `retry_attempts=0`); S3 notification for keys ending in `.pdf`
-  under `users/`; IAM access only to read `pdf/` and write `images/` in this environment's bucket.
+  `render_preview(pdf_path, page, out_path, timeout)`: `pdftocairo -png -r 36 -cropbox -singlefile
+  -f n -l n`, for one page, with the same timeout and errors. `pdftocairo` adds `.png` to the name
+  it is given, so the function passes `out_path` without its suffix, and `out_path` must end in
+  `.png`. Add unit tests like `render_page`'s: the PNG's size is the crop box at half a pixel a
+  point, to within 1 pixel each way (`pdftocairo` may round the size up rather than to the nearest
+  pixel).
+- `lambdas/processing/handler.py`: handles the S3 `ObjectCreated` event, for each record:
+  - Decodes the key (`urllib.parse.unquote_plus`: keys in S3 events are URL-encoded) and checks it
+    with `keys.parse_pdf_key`. Any other key is logged and ignored.
+  - Logs the time from the event's `eventTime` (when S3 finished the upload) to the handler starting.
+  - Reads `status.json`, and does nothing for a repeat event or one that a later run has
+    (*More than one run*, above).
+  - Checks the event's version is the PDF's current one, and does nothing if not (*A file or project
+    deleted*, above). Reads that version (`versionId`) and its file name into `/tmp`, then takes the
+    status file, writing `status: processing` with `fileName`, `sequencer` and `pdfVersion`, and
+    checks the version is still current (deleted: delete the status file and stop; replaced: stop).
+  - Checks the page count (`count_pages`, with the time left, less 10 seconds, as its timeout, as
+    for the rendering). Over 20 pages, or `InvalidPdf`: writes `status: failed`
+    with the reason as `error`, then deletes that version of the PDF and any page images an earlier
+    upload left. No images are made.
+  - Renders one page at a time. Before rendering each page it checks the time left (stopping at 10
+    seconds) and that the status file is still its own. It runs `render_page` and then
+    `render_preview`, each with the time left, less 10 seconds, as its timeout. Just before saving
+    that page's images it checks the status file again (*More than one run*, above): a later run
+    can take the file over while a page renders.
+  - Saves each SVG **gzipped**, as `images/{fileId}/{n}.svg` with `Content-Encoding: gzip` and
+    `Content-Type: image/svg+xml` (Stage 13 measured SVGs at about 5 times their PDF's size, and
+    gzip at about a sixth of that). Then it saves the page's preview as `images/{fileId}/{n}.png`
+    with `Content-Type: image/png` (not gzipped; AD-42).
+  - Deletes each page's files from `/tmp` once saved, and its local copy of the PDF at the end (also
+    when it fails; the uploaded PDF in S3 is deleted only as the steps above say),
+    so `/tmp` (512 MB, the default) holds the PDF (up to 20 MB) and one page's files (SVGs up to
+    about 13 MB) at most.
+  - Logs one line per page: the page number, the SVG's and the preview's time, and their sizes (the
+    SVG before and after gzip).
+  - When 10 seconds are left, or on `RenderTimeout`: writes `status: failed` with "took too long",
+    then deletes every page's images listed under `images/{fileId}/`.
+  - Every clean-up of page images (on `ready`, `failed`, or a deleted file) is one listing of
+    `images/{fileId}/` and one `delete_objects` call (up to 40 keys, under its limit of 1,000), not
+    one call per object, so it fits in the 10 seconds left.
+  - Finally writes `status: ready` with `pages`, deletes any page's images above `pages`, and logs
+    the time from `eventTime` to the status being written.
+  - On `StatusChanged` it stops as *More than one run* says, and on `StatusGone` as *A file or
+    project deleted* says.
+  - Unexpected errors (for example a malformed event) are **not** caught, so they reach the failure
+    path in Stage 15. Until Stage 15 is deployed, a run that crashes leaves its status at
+    `processing`.
+  - Uses only the standard library, boto3 and `common` (`keys`, `ids`, `status`), with plain
+    `logging`.
+- `lambdas/processing/Dockerfile`: the AWS Python 3.13 arm64 base image, pinned by digest (updated by
+  hand), plus Poppler, as Stage 13's scratch Dockerfile (*Found in step 3*): `dnf install -y
+  --setopt=install_weak_deps=0 poppler-utils` (Amazon Linux 2023's 24.08.0, the version Stage 13
+  measured), then `rpm -e --nodeps poppler-data`, because `poppler` requires it (AD-41); a manual
+  check below confirms it is gone. It then copies `common/` and `processing/` into
+  `${LAMBDA_TASK_ROOT}`, with `CMD ["processing.handler.handler"]`.
+  - **No Python packages are installed**, and there is no `requirements.txt`: the base image
+    provides boto3 (step 2 checks it is new enough for conditional writes). A unit test checks
+    that every import in `processing/` and in the `common` modules it uses is from the standard
+    library, boto3 or botocore, or `common` or `processing`, so a new dependency can't be added
+    without the test, and this plan, changing.
+  - The build context is `lambdas/` (the handler imports `common`), with the Dockerfile given as
+    `processing/Dockerfile`. The asset's `exclude` list leaves out everything but `common/` and
+    `processing/` (and `__pycache__`), so a change to the API's code doesn't change the image's hash
+    or rebuild it.
+- `infra/takeoff_infra/bundling.py`: **the API Lambda's zip leaves out `processing/`**, which the API
+  never imports, from what it copies and from `lambda_asset_hash`, so a change to the processing
+  code doesn't redeploy the API Lambda. Unit tests (`tests/unit/test_bundling.py`): the zip has no
+  `processing/`, and a change to a file in `processing/` doesn't change the hash.
+- `lambdas/api/project_store.py`: `details()` lists a file ID with a status file and no PDF (a valid
+  ID only), with `fileName` (decoded), `status` and `error` from `status.json` and `images: []`. For
+  a file with its PDF, the name still comes from the PDF's metadata. Every `failed` file has its
+  `error` in the response (other files have no `error`). `_status` returns the status record, not
+  only its `status`.
+- `scripts/ops/user_projects.py`: prints a failed file's `error` after its status. It uses
+  `details()`, so it lists files with only a status file without other changes.
+- `tests/integration/test_pdf_upload.py`: `test_upload_the_4_page_pdf` (Stage 12) asserts the new
+  file's status is `pending`, which races with processing from this stage. It accepts `pending`,
+  `processing` or `ready` instead, and the other fields as before.
+- `infra/takeoff_infra/stacks/processing.py`: the `Takeoff-<env>-Processing` stack.
+  - The processing Lambda from the container image (`DockerImageFunction`, arm64, 2 GB, 90-second
+    timeout). The image asset is built for arm64 (`platform=Platform.LINUX_ARM64` on
+    `DockerImageCode.from_image_asset`), to match the function's architecture. An event invoke
+    config with `retry_attempts=0` (AD-10), and its log group as the Api stack's.
+  - The data bucket is referred to by name (`s3.Bucket.from_bucket_name` with `data_bucket_name`),
+    as the Api stack does, not passed from the Data stack: a notification on the Data stack's own
+    bucket would make the two stacks depend on each other. `add_event_notification` for
+    `OBJECT_CREATED` with the filter prefix `users/` and suffix `.pdf` puts CDK's notifications
+    custom resource (`Custom::S3BucketNotifications`, with its handler Lambda and role) and the
+    Lambda's invoke permission in this stack. That handler keeps any notifications that this stack
+    didn't make.
+  - The processing Lambda's role, scoped to this environment's bucket: `s3:GetObject` and
+    `s3:GetObjectVersion` on `users/*/projects/*/pdf/*`, and `s3:DeleteObjectVersion` there (to
+    delete an invalid upload's version); `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on
+    `users/*/projects/*/images/*`; and `s3:ListBucket` on the bucket with the prefix `users/`, so a
+    missing `status.json` gives 404 rather than 403.
+- `infra/takeoff_infra/environment.py`: adds the Processing stack, after the Data stack
+  (`processing.add_stack_dependency(data)`), to the stacks it returns.
+- `infra/takeoff_infra/access.py`, **`Takeoff-cf-exec`** (`cf_exec_statements()`): a
+  `TakeoffContainerImages` statement allowing `ecr:BatchGetImage`, `ecr:GetDownloadUrlForLayer`,
+  `ecr:GetRepositoryPolicy` and `ecr:SetRepositoryPolicy` on the CDK container-assets repository
+  (`arn:aws:ecr:eu-west-2:303770518256:repository/cdk-<qualifier>-container-assets-303770518256-eu-west-2`),
+  in `eu-west-2`. Lambda needs whoever creates or updates a function from an image to be able to read
+  the image, and to read and set the repository's policy if that policy doesn't let Lambda pull the
+  image. The bootstrap's repository may already have such a policy: if the first deploy shows an
+  action isn't needed, remove it; if the deploy is refused for another, add that, as earlier stages
+  did. Its docstring adds the container image.
+- `infra/takeoff_infra/access.py`, **`Takeoff-devops-scripts`**: a `ReadProcessingLogs` statement
+  allowing `logs:FilterLogEvents`, `logs:GetLogEvents` and `logs:DescribeLogStreams` on
+  `arn:aws:logs:eu-west-2:303770518256:log-group:Takeoff-*-Processing-*` (and its streams), in
+  `eu-west-2`. The Processing stack's log groups are unnamed, so CloudFormation names them
+  `Takeoff-<env>-Processing-...`, as with the Api stack's (`API_LOG_GROUPS`). The manual checks read
+  the processing Lambda's log lines and `REPORT` lines with it, and Stage 15's check reads the failure
+  handler's. A test in `tests/infra/test_access.py` checks the statement, and one in
+  `tests/integration/test_access.py` (the policy simulator) that it allows reading a Processing log
+  group but not another `Takeoff-*` one.
+- No other policy changes:
+  - `Takeoff-boundary` already allows `s3:*` on the Take-off buckets and writing logs, which is all
+    the processing Lambda and the notifications handler do.
+  - `Takeoff-devops-cdk` already assumes every `cdk-<qualifier>-*` role, the image-publishing role
+    included.
+  - `Takeoff-devops-scripts` already lists the data buckets and reads their objects, which is all the
+    integration tests do outside the API; it needs only the log statement above.
+- `tests/resource_coverage.py`: a `Processing` entry for every resource in the stack: the function,
+  its role and policy, its event invoke config, its log group, its invoke permission, and the
+  notifications custom resource with its handler and role. Each maps to a test in
+  `tests/integration/test_processing.py`.
 
 **AWS resources**
 
-- ECR image asset, processing Lambda and log group, S3 event notification, its IAM role.
+- `Takeoff-<env>-Processing` stack: ECR image asset, processing Lambda and log group, event invoke
+  config, S3 event notification (custom resource, its handler Lambda and role), the Lambda's invoke
+  permission, its IAM role.
+- `Takeoff-cf-exec`: the ECR statement, and `Takeoff-devops-scripts`: the log statement (`just
+  deploy-access`, by the administrator).
+
+In this order:
+
+1. `ids.py`, `keys.py`, `status.py`, `render_preview`, `handler.py`, `project_store.py`,
+   `user_projects.py` and `bundling.py`, with their unit tests, and the change to
+   `test_pdf_upload.py`; `just check`.
+2. The Dockerfile, with the base image pinned to its current digest (`docker buildx imagetools
+   inspect public.ecr.aws/lambda/python:3.13-arm64` gives it; use the digest of the image index or
+   of its `linux/arm64` manifest, and note which). Build it locally (`docker build --platform
+   linux/arm64 -f lambdas/processing/Dockerfile lambdas`) and check `poppler-data` is gone (manual
+   checks, below). Then check the image's boto3 supports S3's conditional writes, which the
+   status file depends on: the unit tests use the newer boto3 from `uv.lock`, so they can't show it.
+   Run this with `docker run --rm --entrypoint python <image> -c "..."`; it must print `True`:
+
+   ```python
+   import boto3
+   print({"IfMatch", "IfNoneMatch"} <= set(
+       boto3.client("s3", region_name="eu-west-2")
+       .meta.service_model.operation_model("PutObject").input_shape.members))
+   ```
+
+   If it prints `False`, pin a newer digest. Only if no published image is new enough, install
+   `boto3` in the image after all, the one exception to *No Python packages are installed*, and say
+   so there. `boto3` isn't in the `lambda` dependency group (the Lambda runtime provides it), so add
+   a `processing` group to `pyproject.toml` holding only `boto3`, run `uv lock`, and commit
+   `lambdas/processing/requirements.txt` from `uv export --frozen --only-group processing
+   --no-emit-project` (uv isn't in the image), with a unit test that it matches `uv.lock`. The
+   Dockerfile installs it with `pip install -r requirements.txt --target ${LAMBDA_TASK_ROOT}`, and
+   the import check then allows that group's packages too.
+3. The `Takeoff-cf-exec` and `Takeoff-devops-scripts` changes and their tests; `just check`; commit
+   and push. The administrator runs `just deploy-access`.
+4. The Processing stack, `environment.py`, the infra tests and `tests/resource_coverage.py`;
+   `just check`; commit and push.
+5. Check the arm64 emulation is registered (*Before this stage*). `takeoff-devops`: `just deploy dev`,
+   which builds and pushes the image, creates the Processing stack, and updates the API Lambda (its
+   zip no longer has `processing/`).
+6. `just integration dev`.
+7. The manual / sanity checks below; update the time table here, in `data-design.md` and P-4 if the
+   measurements need it.
 
 **Automated tests**
 
-- Infra: `retry_attempts` is 0; timeout 90 s; memory 2048 MB; arm64; the notification
-  filter is correct; IAM is scoped to this environment's bucket.
-- Unit (with moto and a fake clock):
-  - A 4-page PDF writes 4 SVGs, 4 PNG previews and `ready` with `pages: 4`. Each SVG is saved
-    gzipped, with `Content-Encoding: gzip` and `Content-Type: image/svg+xml`, and unzips to a
-    well-formed SVG; each preview is a PNG with `Content-Type: image/png`.
-  - 21 pages, corrupt, empty, non-PDF or password-protected: `failed`, PDF deleted, no images.
-  - 10 seconds left after page 2, or reached while page 3's SVG or preview is being made: images
-    deleted, `failed` with "took too long".
-  - The times from `eventTime` are logged.
-  - Keys outside the expected pattern are ignored.
+- Infra (`tests/infra/test_processing.py`): the function is an arm64 container image with 2048 MB
+  and a 90-second timeout, and the image asset's platform is `linux/arm64`; `retry_attempts` is 0;
+  the notification is for `ObjectCreated` with the prefix `users/` and the suffix `.pdf`; the role
+  has exactly the S3 access above, in this environment's bucket only; every role carries
+  `Takeoff-boundary`; the Processing stack depends on the Data stack and the Data stack has no
+  notification of its own. `test_access.py`: `Takeoff-cf-exec` allows the four ECR actions on the
+  container-assets repository only, and `Takeoff-devops-scripts` allows reading only the
+  Processing log groups (with the three log actions above).
+- Unit (with moto and a fake clock; if moto doesn't honour `IfMatch` and `IfNoneMatch`, the tests
+  that need them wrap its client in a small stand-in that does):
+  - A 4-page PDF writes 4 SVGs, 4 PNG previews and `ready` with `pages: 4`, `fileName`, `sequencer`
+    and `pdfVersion`. Each SVG is saved gzipped, with `Content-Encoding: gzip` and
+    `Content-Type: image/svg+xml`, and unzips to a well-formed SVG; each preview is a PNG with
+    `Content-Type: image/png`. `/tmp` holds none of the run's files afterwards.
+  - 21 pages, corrupt, non-PDF or password-protected: `failed` with `fileName` and `error`, the PDF's
+    version deleted, no images.
+  - 10 seconds left after page 2, or reached while page 3's SVG or preview is being made: `failed`
+    with "took too long", and no page images left.
+  - The times from `eventTime` are logged, and one line for each page.
+  - Keys outside the expected pattern are ignored; a URL-encoded key in the event is decoded.
+  - **More than one run:**
+    - An event whose `sequencer` is equal to or earlier than the status file's changes nothing.
+    - An event whose `sequencer` is later than the status file's takes it over (`IfMatch` with its
+      ETag), and on a 412 reads it again and decides again: it writes over an earlier run's file
+      that appeared in between, and stops for a later or equal one.
+    - A later run that takes the status file while an earlier one is working (between pages,
+      while a page renders, and between the `processing` write and the page count) makes the
+      earlier run stop without saving that page, writing or deleting anything, and the later run
+      ends `ready`.
+    - A 3-page upload after a 5-page one ends with `images: [1, 2, 3]`; a failed upload after a
+      ready one leaves no page images.
+    - `is_later` gives the right order for sequencers of different lengths.
+  - **Deleted while processed:** a PDF whose current version isn't the event's at the start (deleted,
+    or replaced) changes nothing and writes no status; one deleted just after the `processing` write
+    makes the run delete its status file and stop; one replaced by a later upload just after it
+    makes the run stop and leave the status file, which the later run then takes over and ends
+    `ready`; a status file deleted between pages, or before the `ready` write, makes the run
+    delete every page's images and write no status.
+  - `status.write` uses `IfNoneMatch="*"` with no ETag and `IfMatch` with one, and raises
+    `StatusChanged` on a 412 and `StatusGone` on a 404; `status.check` raises the same.
+  - `keys.preview_key` and `keys.parse_pdf_key` (valid keys, and keys with a wrong part, an extra
+    folder, or another suffix). `ids.is_valid_id` works without importing `ulid`.
+  - The import check for the processing code (above).
+  - `details()`: a file ID with only a status file is listed with the name, status and `error` from
+    it and no images; one with neither is not listed; an invalid ID is not listed; a `failed` file
+    with its PDF has its `error`, and a `ready` one has none.
+  - `user_projects.py` prints a failed file's error.
 - Integration (`tests/integration/test_processing.py`):
-  - Upload the 4-page fixture; status reaches `ready` with 4 pages, and 4 SVGs and 4 previews exist.
+  - Upload the 4-page fixture; `GET /v1/projects/{id}` shows it `ready` with `images: [1, 2, 3, 4]`,
+    and 4 SVGs and 4 previews exist.
   - Upload the 20-page fixture; `ready` **within 120 seconds** of upload (NF-4).
-  - Upload the 21-page and corrupt fixtures; status reaches `failed` and the PDF is gone.
+  - Upload the 21-page and corrupt fixtures; `GET /v1/projects/{id}` shows each `failed`, with its
+    file name and `error`, and its PDF is gone.
+  - Upload the 20-page fixture and delete its project as soon as its status is `processing`; 2
+    minutes later nothing is left under the project's folder (no status file and no images; only
+    noncurrent versions, which the lifecycle rule removes).
+  - `test_pdf_upload.py`'s upload test passes whether or not processing has started (above).
 
 **Manual / sanity checks**
 
@@ -3680,6 +3963,8 @@ cover the whole system, not just the Lambda:
     of run time, with the time per page logged. If it doesn't, change the allowances above, P-4 and
     `data-design.md` (for example more memory, which gives Lambda more CPU, or rendering pages in
     parallel), before going on.
+- **The ECR actions** (the administrator: `takeoff-devops` has no CloudTrail access). After the first
+  deploy, check in CloudTrail which of the four ECR actions it used, and remove any it didn't.
 
 ---
 
@@ -3691,32 +3976,92 @@ becomes `failed` (AD-10).
 **Python files**
 
 - `lambdas/failure_handler/handler.py`: reads on-failure destination records from SQS,
-  takes the S3 key from `requestPayload`, writes `status: failed` with an error message, and
-  ignores keys that already have `ready` or `failed`.
-- `infra/takeoff_infra/stacks/processing.py`: SQS queue (encrypted) as the processing
-  Lambda's on-failure destination; failure-handler Lambda (256 MB) with an SQS event source;
-  a dead-letter queue for the failure queue (after 3 receives).
+  takes the S3 key, `sequencer` and, if it has one, `versionId` from `requestPayload`, and writes
+  `status: failed` with an error message, by Stage 14's rule that the later upload wins (*More than
+  one run*). It reads `status.json` first (`common.status`, Stage 14), then:
+  - **a later `sequencer`** than the record's: a later run has the file, so it changes nothing;
+  - **the same `sequencer`**: changes nothing if the status is `ready` or `failed` (the run finished),
+    and writes `failed` if it is still `processing`;
+  - **an earlier `sequencer`**: the crashed run was for a later upload, which is now the file, so it
+    writes `failed`, even over a `ready` from the earlier upload;
+  - **no status file**: writes `failed` if that version is still the PDF's current one (or, with no
+    `versionId`, if the PDF exists), with `fileName` from its metadata, and otherwise changes
+    nothing, because the file or its project was deleted (Stage 14, *A file or project deleted*).
+
+  Each write is conditional on the ETag it read (`IfNoneMatch="*"` if there was no status file); on
+  a 412 it reads the status again and decides again, and on a 404 (deleted in between) it stops.
+  After writing `failed` it deletes every page's images listed under `images/{fileId}/`, as the
+  processing Lambda does on `failed`.
+- `infra/takeoff_infra/stacks/processing.py`: SQS queue as the processing Lambda's on-failure
+  destination, encrypted with SQS-managed keys (SSE-SQS, so no KMS key or permissions);
+  failure-handler Lambda (256 MB) with an SQS event source; a dead-letter queue for the failure
+  queue (after 3 receives). The queues are named `takeoff-<env>-processing-failures` and
+  `takeoff-<env>-processing-failures-dlq`, so the policies below can name them. Stack outputs
+  `ProcessingFunctionName`, `FailureQueueUrl` and `FailureDlqUrl`, for the integration test.
+- `infra/takeoff_infra/access.py`. There is no SQS in any policy yet, and the event source mapping
+  isn't a `function:` resource, so:
+  - **`Takeoff-cf-exec`**: `sqs:*` on `arn:aws:sqs:eu-west-2:303770518256:takeoff-*`; the event source
+    mapping actions (`lambda:CreateEventSourceMapping`, `GetEventSourceMapping`,
+    `UpdateEventSourceMapping`, `DeleteEventSourceMapping`, `ListEventSourceMappings`,
+    `TagResource`), which take `event-source-mapping:*` or `*` as their resource, in `eu-west-2`.
+  - **`Takeoff-boundary`**: `sqs:SendMessage` (the processing Lambda's destination) and
+    `sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:GetQueueAttributes`, `sqs:ChangeMessageVisibility`
+    (the failure handler's event source) on the `takeoff-*` queues; each role's own policy is
+    narrower.
+  - **`Takeoff-devops-scripts`**: `lambda:InvokeFunction` on the dev and test processing Lambdas only
+    (`function:Takeoff-dev-Processing-*` and `function:Takeoff-test-Processing-*`; integration tests
+    never run against prod), and `sqs:GetQueueAttributes` on the `takeoff-*` queues, to check they
+    are empty.
+  - Tests in `tests/infra/test_access.py` for each, and `tests/integration/test_access.py` that
+    `takeoff-devops` can't invoke a prod function (the policy simulator).
+- `tests/resource_coverage.py`: the queues, their policies, the failure handler with its role, policy,
+  log group and event source mapping, and the processing Lambda's destination, each mapped to a test
+  in `tests/integration/test_processing_failure.py`.
 
 **AWS resources**
 
 - SQS failure queue, SQS dead-letter queue, failure-handler Lambda, its log group and IAM role,
   event invoke config on the processing Lambda.
+- `Takeoff-cf-exec`, `Takeoff-boundary` and `Takeoff-devops-scripts` changes (`just deploy-access`, by
+  the administrator, before `just deploy dev`).
+
+In this order:
+
+1. `failure_handler/handler.py` and its unit tests; `just check`.
+2. The `access.py` changes and their tests; `just check`; commit and push. The administrator runs
+   `just deploy-access`.
+3. The stack changes, the infra tests and `tests/resource_coverage.py`; `just check`; commit and push;
+   `just deploy dev`.
+4. `just integration dev`, then the manual / sanity checks.
 
 **Automated tests**
 
 - Infra: the processing Lambda's on-failure destination is the queue; the failure queue has a DLQ;
-  the failure-handler role can write only `images/*/status.json`.
-- Unit: a sample destination record gives the right `status.json`; an existing `ready` status
-  is not overwritten; a malformed record raises (so it goes to the DLQ).
+  the stack has the three outputs; `Takeoff-cf-exec`, `Takeoff-boundary` and `Takeoff-devops-scripts`
+  have exactly the new statements above; the failure-handler role can read and write only
+  `images/*/status.json`, delete only under `images/`, and read only the PDFs and their versions and
+  metadata (`s3:GetObject`, `s3:GetObjectVersion` on `pdf/*`), with `s3:ListBucket` on `users/` so
+  a missing object gives 404.
+- Unit: a sample destination record gives the right `status.json`, and no page images are left; each
+  case of the rule above (a later `sequencer`; the same with `ready`, `failed` and `processing`; an
+  earlier one over `ready`; no status file with the PDF there and with it gone); a status written
+  between the read and the write (a 412) is read again, and one deleted (a 404) stops it; a
+  record with no key or no `sequencer` raises (so it goes to the DLQ).
 - Integration (`tests/integration/test_processing_failure.py`):
-  - Invoke the processing Lambda **asynchronously** with an event for a PDF key that does not
-    exist under a test user's project. The Lambda crashes, and within 2 minutes `status.json`
-    shows `failed`.
-  - The failure queue and DLQ are empty afterwards.
+  - Upload the 4-page fixture and wait for `ready`. Invoke the processing Lambda (its name from the
+    `ProcessingFunctionName` output) **asynchronously** (`InvocationType="Event"`) with an event for
+    that PDF's key with a later `sequencer` and no `versionId`. The Lambda crashes, and within 2
+    minutes `GET /v1/projects/{id}` shows the file `failed`, with its name, and no images.
+    (An event for a PDF that doesn't exist no longer makes the Lambda crash: since Stage 14 it is
+    logged and ignored.)
+  - The failure queue and DLQ are empty afterwards (`ApproximateNumberOfMessages` and
+    `ApproximateNumberOfMessagesNotVisible` are 0, from the `FailureQueueUrl` and `FailureDlqUrl`
+    outputs).
 
 **Manual / sanity checks**
 
-- Check the failure-handler's log line for the test record.
+- Check the failure-handler's log line for the test record (`takeoff-devops` reads it with Stage 14's
+  `ReadProcessingLogs` statement).
 
 ---
 
@@ -3796,9 +4141,13 @@ has read and write access to the SPA repository.
   12 built. It checks the size first, so a file over 20 MB is refused before it is sent.
 - **Waiting for the images.** The SPA polls `GET /v1/projects/{id}` (every 2 seconds, then less often)
   until the PDF's status is `ready` or `failed`, showing that the drawing is being prepared. `failed`
-  shows its reason (too many pages, not a valid PDF, or processing failed) and the project is kept, so
-  the user can delete it. Polling stops after 3 minutes with a message, and starts again when the
+  shows its reason (the file's `error`: too many pages, not a valid PDF, or processing failed) and the
+  file is kept in the project, so the user can delete it (*Deleting a file*) or the project. Polling stops after 3 minutes with a message, and starts again when the
   project is opened.
+- **Deleting a file.** The project shows its files, each with its name and status, and the user can
+  delete one (`DELETE /v1/projects/{id}/pdfs/{fileId}`), after confirming, for example one that
+  failed. Its cached images and its draft are removed from the browser too. Deleting the file that is
+  open closes it.
 - **Showing a page** (AD-42). For each page the SPA gets its preview and SVG from its cache, or asks
   the API for their download links (Stage 16) and downloads them, the preview first. The preview is
   shown at once, stretched to the page. The SVG is then drawn once onto the page's canvas, replacing
@@ -3871,6 +4220,18 @@ waits for Stage 24.
 - `docs/requirements.md` (Loading a PDF, Page Size Detection, Saving) and `CLAUDE.md` (Rendering
   Pipeline, Persistence).
 
+**Python files** (in `take-off-backend`), for deleting a file:
+
+- `lambdas/api/pdfs.py`: `DELETE /v1/projects/{id}/pdfs/{fileId}`. A project not in the caller's own
+  list, or a file it doesn't list (no PDF and no status file, as `details()` lists them), gives 404;
+  an invalid `fileId` gives 404. Otherwise it deletes, in this order, `pdf/{fileId}.pdf`, then
+  `images/{fileId}/status.json`, then every object listed under `images/{fileId}/` (and, for a
+  specification, its `text/{fileId}.json`), and returns 204. The order matters to a processing run
+  still working on the file (Stage 14, *A file or project deleted*). Earlier versions are removed
+  later by the bucket's lifecycle rule, as for a project.
+- `lambdas/api/project_store.py`: `delete_file(sub, project_id, file_id)`, doing the deletes above.
+- `scripts/ops/user_projects.py` needs no change.
+
 **Python files** (in `take-off-backend`), for specifications (unless step 1 moves them to a stage of
 their own):
 
@@ -3881,14 +4242,15 @@ their own):
 - `lambdas/api/`: a route giving a short-lived download link to that text, as Stage 16 does for
   images.
 
-**AWS resources:** none new. The processing Lambda's role also writes `text/`; the data bucket's CORS
+**AWS resources:** none new. The delete route uses the API Lambda's existing S3 access on
+`users/*` (Stage 3), as the project delete does. The processing Lambda's role also writes `text/`; the data bucket's CORS
 already allows the site's origin for uploads and downloads (Stages 12 and 16).
 
 In this order:
 
 1. Check the table of PDF uses against the SPA's `main`. Settle the decision and write it in this
    stage.
-2. `take-off-backend`, for specifications: the changes above and their tests; `just check`; commit
+2. `take-off-backend`: the file delete, and for specifications the changes above, with their tests; `just check`; commit
    and push; `just deploy dev`.
 3. In the SPA repository, on a branch: the changes above and their tests. Tell the dev testers that
    drafts saved before this change will be deleted. Open a pull request, which runs `check`, and merge
@@ -3902,6 +4264,8 @@ In this order:
     refused without a request;
   - polling: `processing` then `ready` shows the pages; `failed` shows its reason; it stops after 3
     minutes;
+  - deleting a file asks first, calls the delete route, removes its cached images and its draft, and
+    closes it if it is open; an API error leaves everything as it was;
   - a page shown from an SVG has the same coordinate space as before (4 pixels per point), so a mark
     placed at a point is drawn at the same place, and the page size comes from the SVG;
   - a page shows its preview first, then the SVG drawn onto a canvas of 4 pixels per point; the SVG
@@ -3913,8 +4277,16 @@ In this order:
   - export draws each page from its SVG, with its marks, and gives one PDF page per drawing page;
   - no code imports `pdfjs-dist`, and `package.json` doesn't list it;
   - the specification page shows the text the server returns.
+- Unit (`take-off-backend`), the file delete: 204, and the PDF, the status file and every image are
+  gone, in that order; a file with only a status file (failed) is deleted; another user's project, an
+  unknown file and an invalid `fileId` give 404; other files in the project are untouched.
 - Unit (`take-off-backend`): a specification's upload is marked as one; the processing Lambda writes
   its text, one string per page, and no images.
+- Integration (`take-off-backend`, `tests/integration/test_pdf_delete.py`): upload the 4-page fixture,
+  wait for `ready`, and delete it: it is no longer in `GET /v1/projects/{id}`, and nothing is left
+  under its `pdf/` and `images/` keys; the 21-page fixture, once `failed`, can be deleted the same way;
+  the second test user gets 404 deleting the first user's file; deleting while it is `processing`
+  leaves nothing behind 2 minutes later.
 - Integration (`take-off-backend`): upload a specification fixture; its status reaches `ready` and
   its text link returns each page's text; the second test user gets 404 for it.
 
@@ -3929,6 +4301,8 @@ In this order:
   one, within Stage 13's changed limits (AD-42): the preview within 1 second of opening a page, the
   sharp page within 2 seconds on the typical sheet (about 5 seconds on `2403-12-C…`), each zoom
   step within 1 second, and sharp up to zoom 4 divided by the device pixel ratio.
+- Delete a failed upload and a ready one from a project: each goes from the list, and the other files
+  stay.
 - Read a legend from an uploaded drawing: the labels are as good as before.
 - Export the marked-up PDF, and open it: the pages and marks look as they did before this stage.
 - Open a specification: its text is as before, and the browser's network panel shows no PDF
