@@ -3580,7 +3580,31 @@ In this order:
 
 ## Stage 14: Image generation
 
-**Status: not started.**
+**Status: in progress** (2026-12-18).
+
+- **Done:** steps 1–4, in `take-off-backend` `633ad46` (committed and pushed, not deployed).
+  `just check` passes: lint, 1,345 infra and unit tests, and the synth of dev, test and prod.
+- **Step 2:** the base image is pinned to
+  `sha256:bc74e739465b977231c66258f8ee4f5ae6f70ec3c07572d18e0ead49f2c06296`. That tag is a single
+  `linux/arm64` manifest, not an image index, so this is the manifest's digest. The local build
+  (226 MB) has no `/usr/share/poppler`, and `pdftocairo` is 24.08.0. Its boto3 is 1.43.127, and
+  the check prints `True`, so the fallback isn't needed. Inside the image, the handler imports and
+  `render.py` counts, renders and previews `pages-4.pdf`. Two builds first failed when the Amazon
+  Linux package mirror timed out from WSL; a retry worked.
+- **Found in steps 1–4:**
+  - The notification's invoke permission has an ID with the environment name and a hash in it
+    (`AllowBucketNotificationsToTakeoff<env>ProcessingProcessingFunction<hash>`), so a
+    `tests/resource_coverage.py` key may now be a glob pattern.
+  - The Lambda logs in plain text (`LoggingFormat.TEXT`, not JSON as the Api stack does), so the
+    `REPORT` line's `Init Duration` reads as Lambda writes it. The stack outputs
+    `ProcessingLogGroupName` as well as `ProcessingFunctionName`.
+  - `ReadProcessingLogs` also names the groups' log streams (`…:log-stream:*`), which
+    `logs:GetLogEvents` needs.
+  - `tests/unit/test_app.py` lists the stacks by name, so it lists the Processing stack too.
+  - The README has a *Processing image* section: Docker and arm64 emulation for deploying, the
+    local build and checks, and how to update the base image digest with the boto3 check.
+- **Next:** the administrator runs `just deploy-access` (step 3). Then `just deploy dev`,
+  `just integration dev` and the manual checks (steps 5–7).
 
 **Goal:** each page of an uploaded PDF of up to 20 pages becomes an SVG image and a 36 DPI PNG
 preview within 2 minutes, made in the background with its progress in a status file (DA-6, DA-7,
@@ -3997,7 +4021,8 @@ becomes `failed` (AD-10).
   failure-handler Lambda (256 MB) with an SQS event source; a dead-letter queue for the failure
   queue (after 3 receives). The queues are named `takeoff-<env>-processing-failures` and
   `takeoff-<env>-processing-failures-dlq`, so the policies below can name them. Stack outputs
-  `ProcessingFunctionName`, `FailureQueueUrl` and `FailureDlqUrl`, for the integration test.
+  `FailureQueueUrl` and `FailureDlqUrl`, for the integration test (`ProcessingFunctionName` is
+  already output, from Stage 14).
 - `infra/takeoff_infra/access.py`. There is no SQS in any policy yet, and the event source mapping
   isn't a `function:` resource, so:
   - **`Takeoff-cf-exec`**: `sqs:*` on `arn:aws:sqs:eu-west-2:303770518256:takeoff-*`; the event source
