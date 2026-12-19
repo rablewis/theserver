@@ -161,7 +161,8 @@ starting a function: a start that takes longer is tried again inside the 90 seco
 The measurements (2026-12-19) are from 3 warm and 3 cold uploads of a 20-page fixture with simple
 pages, and one warm upload of 20 real drawings. Rendered one page at a time, the drawings took about
 4.4 seconds a page, so all 20 needed more than the 80 seconds of run time allowed. Stage 14.1
-renders 3 pages at once with more memory (P-4), and measures the drawings again.
+renders 2 pages at once with more memory (3,008 MB, the most the account's Lambda quota allows for
+now; P-4), and measures the drawings again.
 
 - **Processing Lambda:** timeout 90 seconds. It stops when **10 seconds** are left (so up to 80
   seconds for reading the PDF, rendering and saving), writes `status: failed` with a "took too long"

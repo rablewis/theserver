@@ -48,8 +48,10 @@ each page's images on the server.
 - **Stage 14's open point:** 20 simple pages are ready in about 4–6 seconds, but 20 of the slowest
   real drawings would take about 90–95 seconds rendered one page at a time, more than the 80 allowed.
   Its checks with real drawings are done in Stage 14.1.
-- **Next:** Stage 14.1, rendering pages in parallel with more memory so that real drawings fit the
-  2-minute limit, and removing two ECR permissions Stage 14 found unused.
+- **In progress:** Stage 14.1, rendering pages in parallel with more memory so that real drawings fit
+  the 2-minute limit, and removing two ECR permissions Stage 14 found unused (done, 2026-12-19). The
+  account's Lambda quota allows at most 3,008 MB for now, so it renders 2 pages at once at 3,008 MB
+  instead of 3 at 6 GB, until the quota is raised.
 - **test and prod** are set up in Stage 22.
 
 Each stage in the plan shows its own status. Questions that are still open are listed in

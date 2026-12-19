@@ -4029,7 +4029,12 @@ In this order:
 
 ## Stage 14.1: Render pages in parallel
 
-**Status: not started.**
+**Status: in progress.** Step 1 is done (`just deploy-access`, 2026-12-19). Step 3's first
+`just deploy dev` (2026-12-19) failed and rolled back: the account's Lambda quota allows at most
+**3,008 MB** of memory for now (AWS gives new accounts lower memory and concurrency quotas and raises
+them with use; above that only through an AWS Support case). So this stage uses **3,008 MB and 2
+pages at once** instead of 6,144 MB and 3. The intention is to move to 6,144 MB and 3 pages at once
+as soon as the quota is raised.
 
 **Goal:** a PDF of 20 real drawings is `ready` within the 80 seconds of run time (NF-4, P-4), warm and
 cold, with a clear margin. Stage 14 rendered `composite-20-slowest-pages.pdf` one page at a time and
@@ -4042,34 +4047,38 @@ through the API, waits for it, and records the times from the Lambda's log.
 **Why parallel, and why more memory.** Lambda's CPU grows with its memory: about 1 vCPU at 1,769 MB,
 up to 6 at 10,240 MB. `pdftocairo` uses one core, so at 2,048 MB the pages are rendered one after
 another on about one CPU, and more memory alone gains little (why P-4 first chose 2 GB). Rendering
-**3 pages at once** at **6,144 MB** (about 3.5 vCPUs) should bring the composite PDF's run from about
-90–95 s to about 30–35 s. Memory isn't the limit: one page used at most 322 MB in Stage 13 and the
-whole run at most 446 MB in Stage 14, so 3 pages at once need well under 2 GB. Lambda bills memory
-× time, so a run three times as fast at three times the memory costs about the same. **Finding the
-cheapest memory and number of pages at once is left to Stage 21** (Power Tuning); this stage only
-makes the time fit.
+**2 pages at once** at **3,008 MB** (about 1.7 vCPUs, the most the account's quota allows for now)
+should bring the composite PDF's run from about 90–95 s to roughly 55 s: inside the 80 s, but with
+less to spare than the plan's first choice, **3 pages at once at 6,144 MB** (about 3.5 vCPUs, about
+30–35 s), which is used once the quota is raised. Memory isn't the limit: one page used at most
+322 MB in Stage 13 and the whole run at most 446 MB in Stage 14, so 3 pages at once need well under
+2 GB. Lambda bills memory × time, so a run three times as fast at three times the memory costs about
+the same. **Finding the cheapest memory and number of pages at once is left to Stage 21** (Power
+Tuning); this stage only makes the time fit.
 
 **How the pages are rendered**
 
 - The handler renders up to **N pages at once** in a thread pool (`concurrent.futures
   .ThreadPoolExecutor`). Threads are enough: each render is a separate `pdftocairo` process, and the
   thread only waits for it. N comes from the environment variable `PAGES_AT_ONCE`, set by the stack
-  (3); a missing or invalid value means 1, Stage 14's behaviour. The boto3 S3 client is shared by
-  the threads (clients are thread-safe; sessions aren't).
+  (2, or 3 once the quota is raised); a missing or invalid value means 1, Stage 14's behaviour.
+  The boto3 S3 client is shared by the threads (clients are thread-safe; sessions aren't).
 - Each page does what it does in Stage 14, in the same order: check the time left and the status
   file, `render_page`, then `render_preview` (each with the time left less 10 seconds as its
   timeout), check the status file again, save the SVG gzipped and the preview, delete its local
   files, and log its line. Pages may finish out of order; the log lines say which page each is.
 - **Stopping.** The first page to raise (`RenderTimeout`, `StatusChanged`, `StatusGone`, or 10
   seconds left) sets a stop flag: no further page starts, and a page already rendering checks the
-  flag before saving and stops without saving. No render needs to be killed: each one's timeout
-  ends no later than the stop point, and `subprocess.run` kills the program on its timeout. The run
-  waits for every page to end, then does what Stage 14 does for that error (write `failed` and delete
-  the images, or stop writing and deleting nothing after a takeover). So the clean-up listing of
-  `images/{fileId}/` always comes after the last save.
+  flag before saving and stops without saving. Saves are made one page at a time, and the flag is
+  set between them, so no page saves after the first error. No render needs to be killed: each
+  one's timeout ends no later than the stop point, and `subprocess.run` kills the program on its
+  timeout. The run waits for every page to end, then does what Stage 14 does for that error (write
+  `failed` and delete the images, or stop writing and deleting nothing after a takeover). So the
+  clean-up listing of `images/{fileId}/` always comes after the last save.
 - `ready` is written only after every page is saved, as now. The start line also logs N.
 - `/tmp` holds the PDF (up to 20 MB) and up to N pages' files (SVGs up to about 13 MB each), so
-  about 60 MB at N = 3, inside the 512 MB default.
+  about 60 MB at N = 3, inside the 512 MB default. A page's local files are deleted however it
+  ends.
 
 **Two ECR permissions removed from `Takeoff-cf-exec`.** Stage 14 gave it four ECR actions on the
 CDK container-assets repository, so that CloudFormation could create the processing Lambda from its
@@ -4086,8 +4095,9 @@ the account, and `EmrServerlessImageRetrievalPolicy`), so Lambda never needed to
 **Python files**
 
 - `lambdas/processing/handler.py`: the thread pool and stop flag above; `PAGES_AT_ONCE` read once.
-- `infra/takeoff_infra/stacks/processing.py`: `PROCESSING_MEMORY_MB` 6144, and `PAGES_AT_ONCE=3` in
-  the function's environment.
+- `infra/takeoff_infra/stacks/processing.py`: `PROCESSING_MEMORY_MB` 3008, and `PAGES_AT_ONCE=2` in
+  the function's environment, with a comment that they are to become 6144 and 3 once the quota is
+  raised.
 - `infra/takeoff_infra/access.py`: `CONTAINER_IMAGE_ACTIONS` keeps only `ecr:BatchGetImage` and
   `ecr:GetDownloadUrlForLayer`; its comment says the bootstrap's repository policy already lets
   Lambda pull images.
@@ -4109,15 +4119,16 @@ In this order:
 
 **Automated tests**
 
-- Infra (`tests/infra/test_processing.py`): the function has 6144 MB and `PAGES_AT_ONCE` 3 (Stage
+- Infra (`tests/infra/test_processing.py`): the function has 3008 MB and `PAGES_AT_ONCE` 2 (Stage
   14's test of 2048 MB changes).
 - Infra (`tests/infra/test_access.py`): `Takeoff-cf-exec`'s ECR statement allows exactly
   `ecr:BatchGetImage` and `ecr:GetDownloadUrlForLayer`, on the container-assets repository only
   (Stage 14's test of four actions changes, and its name no longer says it sets the policy).
 - Unit (`tests/unit/test_processing_handler.py`, with a stand-in render that records how many pages
   are rendering at once):
-  - With `PAGES_AT_ONCE` 3, a 6-page PDF has 3 pages rendering at once at most and at least once,
-    and ends `ready` with 6 SVGs and 6 previews; with it unset or invalid, 1 at most.
+  - With `PAGES_AT_ONCE` 3, `pages-20.pdf` has 3 pages rendering at once at most and at least once,
+    and ends `ready` with 20 SVGs and 20 previews; with it unset or invalid, 1 at most. (The renders
+    are stand-ins, so the 20 pages cost no time.)
   - A page that raises `RenderTimeout` while others are rendering: no further page starts, no page
     saves after it, the status is `failed` with "took too long", and no page images are left.
   - 10 seconds left while pages are rendering: the same.
@@ -4138,10 +4149,11 @@ In this order:
   `tests/fixtures/pdfs/samples/composite-20-slowest-pages.pdf` warm, several times, and cold (straight
   after a deploy, or after the Lambda has been idle for a while; a run was cold if its `REPORT` line
   has an `Init Duration`). Each must reach `ready` within the 80 seconds of run time, with time
-  to spare. If it doesn't, raise N and the memory together until it does, and record why; the
-  cheapest setting is still Stage 21's.
+  to spare. If it doesn't, the 3,008 MB quota leaves no room to raise the memory: record the
+  times, and choose between waiting for the quota to be raised and splitting a PDF's pages across
+  several Lambda runs. The cheapest setting is still Stage 21's.
 - `pages-20.pdf` warm and cold: compare with Stage 14's times.
-- The most memory used (the `REPORT` line's `Max Memory Used`) stays well under 6,144 MB.
+- The most memory used (the `REPORT` line's `Max Memory Used`) stays well under 3,008 MB.
 - **The images by eye** (moved from Stage 14, where no real drawing was processed): once the
   composite PDF is `ready`, open several of its SVGs and previews from the S3 console (the upload
   script prints the folder) and compare them with the PDF, including the slowest pages and a scan if
@@ -5286,7 +5298,7 @@ the assumption is given; confirm it, or change the plan. When a decision is made
 | DN-4 | **Domain names**: the prod domain, and a separate non-production domain for test (and later, if wanted, dev) | Stage 23 (register both before it starts) | Stages 1–22 use the CloudFront and Cognito default domains; Stage 23 adds `<domain>` for prod and `<nonprod-domain>` for test, as in its domain pattern. | Affects CORS origins, Cognito callback URLs, Google/Facebook redirect URLs, and SES (AD-27). Prod should open to users only after Stage 23, because the site origin changes. |
 | DN-10 | **Project name rules** and **maximum projects per user** | Stage 9 | 1–100 characters, any printable characters; no project limit. | A limit keeps `projects.json` small and fast to rewrite. |
 | DN-11 | **JSON data file names and schemas** | Stage 11 | Accept any JSON object up to 1 MB until schemas are supplied. | Must come from the front-end team. Without schemas the API checks only size and JSON syntax. |
-| DN-13 | **Lambda memory sizes** (P-4) | Stage 21 | 6 GB processing, rendering 3 pages at once (Stage 14.1; 2 GB until then), 512 MB API, 256 MB failure handler. | Set from Power Tuning results; for the processing Lambda, the memory and the number of pages at once are tuned together. |
+| DN-13 | **Lambda memory sizes** (P-4) | Stage 21 | 3,008 MB processing, rendering 2 pages at once (Stage 14.1; 2 GB until then), to become 6 GB and 3 pages at once when the account's Lambda memory quota (3,008 MB for now) is raised, 512 MB API, 256 MB failure handler. | Set from Power Tuning results; for the processing Lambda, the memory and the number of pages at once are tuned together. |
 | DN-14 | **Reserved concurrency** for dev and test | Stage 21 | e.g. 10 per Lambda in dev and test. | Protects prod in the shared account (AD-14). Too low a value makes integration tests slow or flaky. |
 | DN-15 | **Cost targets**, **budget alert amount** and **alarm recipients** | Stage 21 | None yet. | Cost targets are an open question in the requirements. |
 | DN-16 | **Log retention** periods | Stage 1 (review in Stage 21) | 30 days in dev and test, 1 year in prod; applied to the API log groups from Stage 1. | May be driven by compliance needs (DN-18). |
