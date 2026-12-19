@@ -25,7 +25,7 @@ flowchart LR
         apigw["API Gateway HTTP API<br/>(JWT authorizer)"]
         lambda["API Lambda<br/>(Python)"]
         dataBucket[("S3 data bucket<br/>users/{sub}/…")]
-        proc["Processing Lambda<br/>(Python, PDF → SVG)"]
+        proc["Processing Lambda<br/>(Python, PDF → SVG + PNG)"]
         failQueue[["SQS queue<br/>(failed processing runs)"]]
         failLambda["Failure-handler Lambda<br/>(Python)"]
         dlq[["SQS dead-letter queue"]]
@@ -53,9 +53,9 @@ flowchart LR
     lambda -. "issue presigned<br/>upload / download URLs" .-> user
     lambda -. "issue site cookies<br/>(authorised subs only)" .-> user
     lambda -- "read signing key" --> siteKey
-    user -- "PDF upload / SVG download<br/>(presigned URLs)" --> dataBucket
+    user -- "PDF upload / SVG and<br/>preview download<br/>(presigned URLs)" --> dataBucket
     dataBucket -- "PDF uploaded event" --> proc
-    proc -- "write SVGs<br/>and status.json" --> dataBucket
+    proc -- "write SVGs, PNG previews<br/>and status.json" --> dataBucket
     proc -. "on failure<br/>(crash / timeout)" .-> failQueue
     failQueue --> failLambda
     failLambda -- "write status.json<br/>(failed)" --> dataBucket
@@ -89,7 +89,7 @@ flowchart LR
 | API Gateway HTTP API | Public API endpoint. Its JWT authorizer rejects requests without a valid Cognito token (except an OPTIONS request, which does not require authentication). |
 | API Lambda (Python) | Manages projects and JSON data, issues presigned URLs for PDF uploads and image downloads, and issues the site's signed cookies, which last an hour (AD-39). Takes the user's identity from the verified `sub` claim, and refuses users whose `sub` isn't authorised in the users table. |
 | S3 data bucket | Private, encrypted, versioned storage. Each user's objects live under `users/{sub}/`. Layout in [`data-design.md`](data-design.md). |
-| Processing Lambda (Python) | Triggered when a PDF is uploaded. Generates SVG images and records the PDF's processing status in a `status.json` beside them. Invoked with no automatic retries. |
+| Processing Lambda (Python) | Triggered when a PDF is uploaded. Renders each page with Poppler's `pdftocairo` (AD-41) to a gzipped SVG and a 36 DPI PNG preview (AD-42), and records the PDF's processing status in a `status.json` beside them. Invoked with no automatic retries. |
 | SQS queue | On-failure destination for the processing Lambda. Receives a record of each run that crashed or timed out. |
 | Failure-handler Lambda (Python) | Reads the queue and marks the affected PDF `failed` in its `status.json`, so it never stays in `processing`. |
 | SQS dead-letter queue | Receives a message from the SQS queue when the failure-handler Lambda hasn't been able to process it after 3 receives. |

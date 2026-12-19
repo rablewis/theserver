@@ -26,21 +26,30 @@ requirements, architecture decisions and designs for everything Take-off needs i
 
 ## Status
 
-As of 2026-12-10, Stages 0 to 11 of the [development plan](development-plan.md) are complete and
-deployed to the **dev** environment: the API skeleton, site hosting, the data bucket, sign-in with email
-accounts, API authentication and authorisation, a pipeline that deploys the real SPA to dev, sign-in
-and API calls in the SPA, projects in the API, each user's saved work kept apart in the browser, and
-saving a project's data files through the API.
+As of 2026-12-19, Stages 0 to 14 of the [development plan](development-plan.md) are complete, and
+all but Stage 13 are deployed to the **dev** environment: the API skeleton, site hosting, the data
+bucket, sign-in with email accounts, API authentication and authorisation, a pipeline that deploys
+the real SPA to dev, sign-in and API calls in the SPA, projects in the API, each user's saved work
+kept apart in the browser, saving a project's data files through the API, uploading PDFs, and making
+each page's images on the server.
 
 - **Deferred:** Google and Facebook sign-in (Stages 4.1 and 4.2), to be done by Stage 22.
 - **Done:** Stage 8.1, a spike that confirmed CloudFront's signed cookies behave as AD-39 assumes;
   Stage 8.2 (2026-12-09), a sign-in page that gets the signed cookies for approved users;
   Stage 8.3 (2026-12-09), which closes the site to everyone without the cookies, so that only
-  approved users can download the SPA (AD-39); and Stage 9 (2026-12-10), which lets users create,
+  approved users can download the SPA (AD-39); Stage 9 (2026-12-10), which lets users create,
   list, rename and delete their own projects through the API; Stage 10 (2026-12-10), which keeps
-  each user's saved work in the browser apart; and Stage 11 (2026-12-10), which saves and returns a
-  project's JSON data files through the API.
-- **Next:** Stage 12, uploading PDFs.
+  each user's saved work in the browser apart; Stage 11 (2026-12-10), which saves and returns a
+  project's JSON data files through the API; Stage 12 (2026-12-12), which uploads PDFs straight to
+  the data bucket through short-lived links; Stage 13 (2026-12-14), a local spike that chose
+  Poppler's `pdftocairo` to render pages to SVG (AD-41) and how the SPA shows them (AD-42); and
+  Stage 14 (2026-12-19), which turns each uploaded PDF of up to 20 pages into an SVG and a PNG
+  preview a page, in the background, with its progress in a status file.
+- **Stage 14's open point:** 20 simple pages are ready in about 4–6 seconds, but 20 of the slowest
+  real drawings would take about 90–95 seconds rendered one page at a time, more than the 80 allowed.
+  Its checks with real drawings are done in Stage 14.1.
+- **Next:** Stage 14.1, rendering pages in parallel with more memory so that real drawings fit the
+  2-minute limit, and removing two ECR permissions Stage 14 found unused.
 - **test and prod** are set up in Stage 22.
 
 Each stage in the plan shows its own status. Questions that are still open are listed in

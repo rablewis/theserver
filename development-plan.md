@@ -7,7 +7,9 @@ decisions in [`architecture/decisions.md`](architecture/decisions.md).
 
 Each stage is deployed to **dev** and its tests pass there before the next stage starts, except
 Stages 4.1 and 4.2 (Google and Facebook sign-in), which are deferred and must be done by Stage 22,
-and Stage 8.1, a spike that leaves nothing deployed and has no automated tests.
+and Stage 8.1, a spike that leaves nothing deployed and has no automated tests. Two of Stage 14's
+manual checks, the time for 20 real drawings and the images by eye, are done in Stage 14.1, which
+fixes that time: no real drawing could be processed until then.
 The **test** and **prod** environments are set up in Stage 22 (AD-14: all three live in one
 AWS account).
 
@@ -3580,9 +3582,11 @@ In this order:
 
 ## Stage 14: Image generation
 
-**Status: in progress** (2026-12-18).
+**Status: complete** (2026-12-19), apart from two manual checks moved to Stage 14.1: the time for
+20 real drawings, and the images by eye (no real drawing could be processed in time here).
+Deployed to dev (`take-off-backend` commit `633ad46`).
 
-- **Done:** steps 1–4, in `take-off-backend` `633ad46` (committed and pushed, not deployed).
+- **Done:** steps 1–4, in `take-off-backend` `633ad46`.
   `just check` passes: lint, 1,345 infra and unit tests, and the synth of dev, test and prod.
 - **Step 2:** the base image is pinned to
   `sha256:bc74e739465b977231c66258f8ee4f5ae6f70ec3c07572d18e0ead49f2c06296`. That tag is a single
@@ -3603,8 +3607,29 @@ In this order:
   - `tests/unit/test_app.py` lists the stacks by name, so it lists the Processing stack too.
   - The README has a *Processing image* section: Docker and arm64 emulation for deploying, the
     local build and checks, and how to update the base image digest with the boto3 check.
-- **Next:** the administrator runs `just deploy-access` (step 3). Then `just deploy dev`,
-  `just integration dev` and the manual checks (steps 5–7).
+- **Steps 5 and 6 done** (2026-12-19): the administrator ran `just deploy-access`, and
+  `takeoff-devops` deployed dev from `633ad46`. `just integration dev` passed apart from
+  `test_access.py`, whose cases IAM throttled (`SimulatePrincipalPolicy`, "Rate exceeded"); its IAM
+  client now retries in adaptive mode (`5acaa9e`), and the file passes. `just integration` also
+  takes file names now (`just integration dev test_access.py`, `f2e4b32`), and the CDK CLI is
+  2.1151.0 (`82ff259`).
+- **Measured** (2026-12-19), with a scratch upload script in `take-off-backend/tmp/` that reads the
+  Lambda's log:
+  - `pages-20.pdf`, 3 cold uploads: event delivery 1.2–1.4 s, cold start (`Init Duration`)
+    0.31–0.61 s, run 3.5–3.7 s, `ready` 4.8–5.5 s after the upload. 3 warm uploads: event delivery
+    0.7–0.8 s, run 3.2–3.5 s, `ready` 3.9–4.2 s after the upload. One log line per page; at most
+    125 MB used. (Lambda sometimes started a new instance only a minute after the last run.)
+  - `composite-20-slowest-pages.pdf`, warm: **`failed` with "took too long"** after 17 pages, at
+    80.6 s. The pages took 42.4 s for SVGs and 31.8 s for previews, about 4.4 s a page (2.5 s SVG,
+    1.9 s preview; 5.65 s at most); at most 446 MB used. All 20 pages would need about 90–95 s of
+    run time against 80. The SVGs are about as fast as in WSL; the previews take about twice
+    Stage 13's estimate. **Stage 14.1** renders pages in parallel to fix this, and the composite
+    PDF's time check moves there. So does checking the images by eye, since no real drawing was
+    processed here.
+- **Step 7 done** (2026-12-19): `poppler-data` isn't in the image, the log has one line per page,
+  the time table is updated with the measurements (here and in `data-design.md`), and the ECR check
+  found two of the four actions unused (below); Stage 14.1 removes them.
+- **Next:** Stage 14.1.
 
 **Goal:** each page of an uploaded PDF of up to 20 pages becomes an SVG image and a 36 DPI PNG
 preview within 2 minutes, made in the background with its progress in a status file (DA-6, DA-7,
@@ -3626,15 +3651,17 @@ SVG, and `tests/fixtures/pdfs/samples/composite-20-slowest-pages.pdf` is there f
 **Time limit (NF-4).** The 2 minutes run from the upload completing to the images being ready, so they
 cover the whole system, not just the Lambda:
 
-| Step | Estimate | Allowance |
-| --- | --- | --- |
-| S3 delivers the upload event and Lambda starts the run | 1–5 seconds | 15 seconds |
-| Cold start (container image with Python and Poppler); none if the Lambda is warm | 2–5 seconds | 10 seconds |
-| The run itself: the Lambda's **timeout** | Bounded in Stage 13 (SVGs of 20 real pages: 39–374 s; previews add about 1 s a page in WSL); measured here | **90 seconds** |
-| Margin | | 5 seconds |
-| **Total** | | **120 seconds** |
+| Step | Estimate | Measured (2026-12-19) | Allowance |
+| --- | --- | --- | --- |
+| S3 delivers the upload event and Lambda starts the run | 1–5 seconds | 0.7–0.8 s warm, 1.2–1.4 s cold | 15 seconds |
+| Cold start (container image with Python and Poppler); none if the Lambda is warm | 2–5 seconds | 0.31–0.61 s | 10 seconds |
+| The run itself: the Lambda's **timeout** | Bounded in Stage 13 (SVGs of 20 real pages: 39–374 s; previews add about 1 s a page in WSL); measured here | `pages-20.pdf`: 3.2–3.5 s warm, 3.5–3.7 s cold. 20 real drawings: about 90–95 s one page at a time (stopped at 80.6 s after 17 pages), so Stage 14.1 renders pages in parallel | **90 seconds** |
+| Margin | | | 5 seconds |
+| **Total** | | `pages-20.pdf`: 3.9–4.2 s warm, 4.8–5.5 s cold | **120 seconds** |
 
-- The estimates are for planning and haven't been measured. The manual checks below measure them.
+- The estimates were for planning. The measurements are from 3 warm and 3 cold uploads of
+  `pages-20.pdf` (generated, simple pages) and one warm upload of `composite-20-slowest-pages.pdf`;
+  Stage 14.1 measures 20 real drawings again.
 - **Event delivery:** AWS says notifications usually arrive in seconds but "can sometimes take a minute
   or longer", and gives no maximum. If delivery takes more than its allowance, a long run can miss NF-4,
   whatever the timeout is. The total time is logged, and Stage 21 adds an alarm.
@@ -3971,15 +3998,20 @@ In this order:
 
 **Manual / sanity checks**
 
-- Open a few generated SVGs and previews from the S3 console and compare with the PDF.
+- **The images by eye: moved to Stage 14.1** (2026-12-19), because no real drawing was processed
+  here: the composite PDF failed and its images were deleted, and `pages-20.pdf` has only generated
+  pages. (It was: open a few SVGs and previews from the S3 console and compare with the PDF.)
 - Build the image locally and check `poppler-data` isn't in it: `docker run --rm --entrypoint ls
-  <image> /usr/share/poppler` fails with "No such file or directory" (AD-41).
+  <image> /usr/share/poppler` fails with "No such file or directory" (AD-41). **Done** (2026-12-19):
+  built from `5acaa9e`, it fails as expected, and `rpm -q` reports `poppler-data` not installed
+  and `poppler-utils` 24.08.0.
 - Check the processing Lambda's logs show one line per page with timing.
 - **Check the time estimates.** Upload the 20-page fixture straight after a deploy (a cold start), then
   several more times. Compare the logged times with the table: event delivery (the time from
   `eventTime` to the handler starting, less any cold start), the cold start (`Init Duration` in the log's
   `REPORT` line), the run, and the total. Update the estimates here and in `data-design.md`.
-  - **The run with real drawings.** Stage 13 left this to here: its bounds were 39 s (WSL, x86) to
+  - **The run with real drawings: moved to Stage 14.1** (2026-12-19), because the warm run took too
+    long (*Status*, above). Stage 13 left this to here: its bounds were 39 s (WSL, x86) to
     374 s (arm64 emulated) for 20 pages. The fixture's pages are simple, so also upload
     `tests/fixtures/pdfs/samples/composite-20-slowest-pages.pdf` (20 of the slowest real pages,
     6.4 MB; not committed), warm and cold. Its previews add to the time: in WSL about 1 s a page
@@ -3989,6 +4021,132 @@ In this order:
     parallel), before going on.
 - **The ECR actions** (the administrator: `takeoff-devops` has no CloudTrail access). After the first
   deploy, check in CloudTrail which of the four ECR actions it used, and remove any it didn't.
+  **Done** (2026-12-19): the CloudFormation role called `BatchGetImage` and
+  `GetDownloadUrlForLayer`, but not `GetRepositoryPolicy` or `SetRepositoryPolicy`, and the
+  repository's policy is the CDK bootstrap's own. Stage 14.1 removes the two policy actions.
+
+---
+
+## Stage 14.1: Render pages in parallel
+
+**Status: not started.**
+
+**Goal:** a PDF of 20 real drawings is `ready` within the 80 seconds of run time (NF-4, P-4), warm and
+cold, with a clear margin. Stage 14 rendered `composite-20-slowest-pages.pdf` one page at a time and
+stopped after 17 pages at 80.6 s (about 4.4 s a page: 2.5 s SVG, 1.9 s preview).
+
+**Before this stage:** Stage 14 is deployed to dev, its automated tests pass, and its other manual
+checks are done. The scratch upload script (`take-off-backend/tmp/upload_check.py`) uploads a PDF
+through the API, waits for it, and records the times from the Lambda's log.
+
+**Why parallel, and why more memory.** Lambda's CPU grows with its memory: about 1 vCPU at 1,769 MB,
+up to 6 at 10,240 MB. `pdftocairo` uses one core, so at 2,048 MB the pages are rendered one after
+another on about one CPU, and more memory alone gains little (why P-4 first chose 2 GB). Rendering
+**3 pages at once** at **6,144 MB** (about 3.5 vCPUs) should bring the composite PDF's run from about
+90–95 s to about 30–35 s. Memory isn't the limit: one page used at most 322 MB in Stage 13 and the
+whole run at most 446 MB in Stage 14, so 3 pages at once need well under 2 GB. Lambda bills memory
+× time, so a run three times as fast at three times the memory costs about the same. **Finding the
+cheapest memory and number of pages at once is left to Stage 21** (Power Tuning); this stage only
+makes the time fit.
+
+**How the pages are rendered**
+
+- The handler renders up to **N pages at once** in a thread pool (`concurrent.futures
+  .ThreadPoolExecutor`). Threads are enough: each render is a separate `pdftocairo` process, and the
+  thread only waits for it. N comes from the environment variable `PAGES_AT_ONCE`, set by the stack
+  (3); a missing or invalid value means 1, Stage 14's behaviour. The boto3 S3 client is shared by
+  the threads (clients are thread-safe; sessions aren't).
+- Each page does what it does in Stage 14, in the same order: check the time left and the status
+  file, `render_page`, then `render_preview` (each with the time left less 10 seconds as its
+  timeout), check the status file again, save the SVG gzipped and the preview, delete its local
+  files, and log its line. Pages may finish out of order; the log lines say which page each is.
+- **Stopping.** The first page to raise (`RenderTimeout`, `StatusChanged`, `StatusGone`, or 10
+  seconds left) sets a stop flag: no further page starts, and a page already rendering checks the
+  flag before saving and stops without saving. No render needs to be killed: each one's timeout
+  ends no later than the stop point, and `subprocess.run` kills the program on its timeout. The run
+  waits for every page to end, then does what Stage 14 does for that error (write `failed` and delete
+  the images, or stop writing and deleting nothing after a takeover). So the clean-up listing of
+  `images/{fileId}/` always comes after the last save.
+- `ready` is written only after every page is saved, as now. The start line also logs N.
+- `/tmp` holds the PDF (up to 20 MB) and up to N pages' files (SVGs up to about 13 MB each), so
+  about 60 MB at N = 3, inside the 512 MB default.
+
+**Two ECR permissions removed from `Takeoff-cf-exec`.** Stage 14 gave it four ECR actions on the
+CDK container-assets repository, so that CloudFormation could create the processing Lambda from its
+image: `BatchGetImage` and `GetDownloadUrlForLayer`, and `GetRepositoryPolicy` and
+`SetRepositoryPolicy` in case Lambda had to give itself access to the repository. Stage 14's ECR
+check (2026-12-19, in CloudTrail, for the first deploy) found that the CloudFormation role
+(`cdk-hnb659fds-cfn-exec-role-…`) called `BatchGetImage` and `GetDownloadUrlForLayer`, but neither
+policy action. The repository's policy is exactly the one the CDK bootstrap stack gives it
+(`LambdaECRImageRetrievalPolicy`, which lets `lambda.amazonaws.com` pull images for any function in
+the account, and `EmrServerlessImageRetrievalPolicy`), so Lambda never needed to change it. Only
+`BatchGetImage` and `GetDownloadUrlForLayer` stay. (A `BatchGetImage` by
+`cdk-hnb659fds-image-publishing-role-…` is CDK pushing the image, and doesn't use `Takeoff-cf-exec`.)
+
+**Python files**
+
+- `lambdas/processing/handler.py`: the thread pool and stop flag above; `PAGES_AT_ONCE` read once.
+- `infra/takeoff_infra/stacks/processing.py`: `PROCESSING_MEMORY_MB` 6144, and `PAGES_AT_ONCE=3` in
+  the function's environment.
+- `infra/takeoff_infra/access.py`: `CONTAINER_IMAGE_ACTIONS` keeps only `ecr:BatchGetImage` and
+  `ecr:GetDownloadUrlForLayer`; its comment says the bootstrap's repository policy already lets
+  Lambda pull images.
+
+**AWS resources:** the processing Lambda's memory and environment change, and `Takeoff-cf-exec`
+loses `ecr:GetRepositoryPolicy` and `ecr:SetRepositoryPolicy`. Nothing new.
+
+In this order:
+
+1. The `access.py` change and its infra test; `just check`; commit and push. The administrator
+   runs `just deploy-access`. This comes first, so that step 3's deploy, which updates the
+   function's image, shows the two remaining actions are enough.
+2. `handler.py` and its unit tests, the stack and its infra tests; `just check`; commit and push.
+3. Check the arm64 emulation is registered (Stage 14, *Before this stage*). `takeoff-devops`:
+   `just deploy dev`.
+4. `just integration dev`.
+5. The manual / sanity checks below. Record the times in this stage's status, and update Stage 14's
+   time table, `data-design.md` (*Time limit*) and P-4.
+
+**Automated tests**
+
+- Infra (`tests/infra/test_processing.py`): the function has 6144 MB and `PAGES_AT_ONCE` 3 (Stage
+  14's test of 2048 MB changes).
+- Infra (`tests/infra/test_access.py`): `Takeoff-cf-exec`'s ECR statement allows exactly
+  `ecr:BatchGetImage` and `ecr:GetDownloadUrlForLayer`, on the container-assets repository only
+  (Stage 14's test of four actions changes, and its name no longer says it sets the policy).
+- Unit (`tests/unit/test_processing_handler.py`, with a stand-in render that records how many pages
+  are rendering at once):
+  - With `PAGES_AT_ONCE` 3, a 6-page PDF has 3 pages rendering at once at most and at least once,
+    and ends `ready` with 6 SVGs and 6 previews; with it unset or invalid, 1 at most.
+  - A page that raises `RenderTimeout` while others are rendering: no further page starts, no page
+    saves after it, the status is `failed` with "took too long", and no page images are left.
+  - 10 seconds left while pages are rendering: the same.
+  - A later run that takes the status file while pages are rendering: no page of the earlier run is
+    saved after that, and the earlier run writes and deletes nothing.
+  - The status file deleted while pages are rendering: every page's images are deleted and no
+    status is written.
+  - One log line per page, whatever order the pages finish in.
+  - Stage 14's tests still pass; those that depend on page order run with `PAGES_AT_ONCE` 1.
+- Integration: unchanged. Stage 14's tests already check `ready`, `failed` and the 2 minutes.
+
+**Manual / sanity checks** (with the upload script)
+
+- Step 3's `just deploy dev` succeeds after `just deploy-access`: CloudFormation updates the
+  function's image with only the two remaining ECR actions.
+
+- **The run with real drawings** (moved from Stage 14): upload
+  `tests/fixtures/pdfs/samples/composite-20-slowest-pages.pdf` warm, several times, and cold (straight
+  after a deploy, or after the Lambda has been idle for a while; a run was cold if its `REPORT` line
+  has an `Init Duration`). Each must reach `ready` within the 80 seconds of run time, with time
+  to spare. If it doesn't, raise N and the memory together until it does, and record why; the
+  cheapest setting is still Stage 21's.
+- `pages-20.pdf` warm and cold: compare with Stage 14's times.
+- The most memory used (the `REPORT` line's `Max Memory Used`) stays well under 6,144 MB.
+- **The images by eye** (moved from Stage 14, where no real drawing was processed): once the
+  composite PDF is `ready`, open several of its SVGs and previews from the S3 console (the upload
+  script prints the folder) and compare them with the PDF, including the slowest pages and a scan if
+  it has one. They should look as the PDF does, as in Stage 13, and rendering in parallel should
+  change nothing in them.
 
 ---
 
@@ -4791,7 +4949,10 @@ AWS account affecting each other (AD-14).
   (rate-based rules, regional, extra cost and `wafv2` permissions in `Takeoff-cf-exec`) or the
   Plus feature plan's threat protection (AD-26), and record the decision.
 - `scripts/dev/power_tune.py`: runs AWS Lambda Power Tuning against the processing Lambda
-  using the fixture PDFs, and prints the recommended memory size (P-4). The Power Tuning state
+  using the fixture PDFs and `composite-20-slowest-pages.pdf`, and prints the recommended memory
+  size (P-4). The memory and the number of pages rendered at once (`PAGES_AT_ONCE`, Stage 14.1) are
+  tuned together: for each N tried (for example 2, 3 and 4), Power Tuning finds the cheapest memory
+  that keeps the composite PDF within the 80 seconds of run time, with a margin. The Power Tuning state
   machine is deployed by CDK in a dev-only stack, so its roles follow AD-17 (named
   `Takeoff-*`, with `Takeoff-boundary`). Add Step Functions to `Takeoff-cf-exec` and
   `Takeoff-boundary` first.
@@ -4813,8 +4974,8 @@ AWS account affecting each other (AD-14).
 **Manual / sanity checks**
 
 - Confirm the alarm email subscription.
-- Run `just power-tune`, update the memory settings, and record the result in
-  `decisions.md` (confirms P-4).
+- Run `just power-tune`, update the memory settings (and `PAGES_AT_ONCE`), and record the result
+  in `decisions.md` (confirms P-4).
 
 ---
 
@@ -5125,7 +5286,7 @@ the assumption is given; confirm it, or change the plan. When a decision is made
 | DN-4 | **Domain names**: the prod domain, and a separate non-production domain for test (and later, if wanted, dev) | Stage 23 (register both before it starts) | Stages 1–22 use the CloudFront and Cognito default domains; Stage 23 adds `<domain>` for prod and `<nonprod-domain>` for test, as in its domain pattern. | Affects CORS origins, Cognito callback URLs, Google/Facebook redirect URLs, and SES (AD-27). Prod should open to users only after Stage 23, because the site origin changes. |
 | DN-10 | **Project name rules** and **maximum projects per user** | Stage 9 | 1–100 characters, any printable characters; no project limit. | A limit keeps `projects.json` small and fast to rewrite. |
 | DN-11 | **JSON data file names and schemas** | Stage 11 | Accept any JSON object up to 1 MB until schemas are supplied. | Must come from the front-end team. Without schemas the API checks only size and JSON syntax. |
-| DN-13 | **Lambda memory sizes** (P-4) | Stage 21 | 2 GB processing, 512 MB API, 256 MB failure handler. | Set from Power Tuning results. |
+| DN-13 | **Lambda memory sizes** (P-4) | Stage 21 | 6 GB processing, rendering 3 pages at once (Stage 14.1; 2 GB until then), 512 MB API, 256 MB failure handler. | Set from Power Tuning results; for the processing Lambda, the memory and the number of pages at once are tuned together. |
 | DN-14 | **Reserved concurrency** for dev and test | Stage 21 | e.g. 10 per Lambda in dev and test. | Protects prod in the shared account (AD-14). Too low a value makes integration tests slow or flaky. |
 | DN-15 | **Cost targets**, **budget alert amount** and **alarm recipients** | Stage 21 | None yet. | Cost targets are an open question in the requirements. |
 | DN-16 | **Log retention** periods | Stage 1 (review in Stage 21) | 30 days in dev and test, 1 year in prod; applied to the API log groups from Stage 1. | May be driven by compliance needs (DN-18). |

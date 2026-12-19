@@ -146,17 +146,22 @@ generates no images. The file is still listed, as `failed`, from its status file
 Images must be ready within 2 minutes (120 seconds) of the upload completing (NF-4). That covers the
 whole system, not just the processing Lambda, so the time is shared out:
 
-| Step | Estimate | Allowance |
-| --- | --- | --- |
-| S3 delivers the upload event and Lambda starts the run | 1–5 seconds | 15 seconds |
-| Cold start (container image with Python and Poppler); none if the Lambda is warm | 2–5 seconds | 10 seconds |
-| The run itself: the Lambda's **timeout** | Measured in Stages 13 and 14 | **90 seconds** |
-| Margin | | 5 seconds |
-| **Total** | | **120 seconds** |
+| Step | Estimate | Measured in Image Generation stage | Allowance |
+| --- | --- | --- | --- |
+| S3 delivers the upload event and Lambda starts the run | 1–5 seconds | 0.7–0.8 s warm, 1.2–1.4 s cold | 15 seconds |
+| Cold start (container image with Python and Poppler); none if the Lambda is warm | 2–5 seconds | 0.31–0.61 s | 10 seconds |
+| The run itself: the Lambda's **timeout** | Measured in Stages 13, 14 and 14.1 | 20 simple pages: 3.2–3.7 s. 20 real drawings, one page at a time: about 90–95 s, so Stage 14.1 renders pages in parallel | **90 seconds** |
+| Margin | | | 5 seconds |
+| **Total** | | 20 simple pages: 3.9–4.2 s warm, 4.8–5.5 s cold | **120 seconds** |
 
-The estimates are confirmed or corrected in Stage 14 of
+The estimates are confirmed or corrected in Stages 14 and 14.1 of
 [`../development-plan.md`](../development-plan.md). The cold start allowance is Lambda's limit for
 starting a function: a start that takes longer is tried again inside the 90 seconds.
+
+The measurements (2026-12-19) are from 3 warm and 3 cold uploads of a 20-page fixture with simple
+pages, and one warm upload of 20 real drawings. Rendered one page at a time, the drawings took about
+4.4 seconds a page, so all 20 needed more than the 80 seconds of run time allowed. Stage 14.1
+renders 3 pages at once with more memory (P-4), and measures the drawings again.
 
 - **Processing Lambda:** timeout 90 seconds. It stops when **10 seconds** are left (so up to 80
   seconds for reading the PDF, rendering and saving), writes `status: failed` with a "took too long"
