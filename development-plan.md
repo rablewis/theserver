@@ -4034,7 +4034,7 @@ In this order:
 **3,008 MB** of memory for now (AWS gives new accounts lower memory and concurrency quotas and raises
 them with use; above that only through an AWS Support case). So this stage uses **3,008 MB and 2
 pages at once** instead of 6,144 MB and 3. The intention is to move to 6,144 MB and 3 pages at once
-as soon as the quota is raised.
+as soon as the quota is raised. `just integration dev` passes. Step 5's timing runs are still to do.
 
 **Goal:** a PDF of 20 real drawings is `ready` within the 80 seconds of run time (NF-4, P-4), warm and
 cold, with a clear margin. Stage 14 rendered `composite-20-slowest-pages.pdf` one page at a time and
@@ -5059,9 +5059,8 @@ AWS account affecting each other (AD-14).
   test, smoke for prod).
 - `infra/takeoff_infra/config.py`: final settings for test and prod (retain policies, no test
   client in prod). Custom domains and SES email come in Stage 23.
-- **`project.json`** (AD-43): projects in test and prod are created with one, so
-  `just add-project-files` isn't run there. Once dev's projects have it, remove
-  `scripts/ops/add_project_files.py`, its unit tests, its `just` recipe and its README row.
+- **`project.json`** (AD-43): projects in test and prod are created with one, so no migration is
+  needed there.
 
 **AWS resources**
 
