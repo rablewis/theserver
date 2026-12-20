@@ -4186,6 +4186,11 @@ becomes `failed` (AD-10).
   a 412 it reads the status again and decides again, and on a 404 (deleted in between) it stops.
   After writing `failed` it deletes every page's images listed under `images/{fileId}/`, as the
   processing Lambda does on `failed`.
+  It follows the project's `project.json` rules (AD-43, `common.project_file`), as the processing
+  Lambda does: the status file is added as `pending` before it is written and set to `ready` after,
+  and the images it deletes have their entries removed; a project it finds `deleted` has its delete
+  finished, and then it stops. A run that ended in `ProjectBusy` or `ConflictingUpdate` reaches it
+  as any other crash does, and may have left entries `pending`.
 - `infra/takeoff_infra/stacks/processing.py`: SQS queue as the processing Lambda's on-failure
   destination, encrypted with SQS-managed keys (SSE-SQS, so no KMS key or permissions);
   failure-handler Lambda (256 MB) with an SQS event source; a dead-letter queue for the failure
@@ -4234,7 +4239,8 @@ In this order:
 - Infra: the processing Lambda's on-failure destination is the queue; the failure queue has a DLQ;
   the stack has the three outputs; `Takeoff-cf-exec`, `Takeoff-boundary` and `Takeoff-devops-scripts`
   have exactly the new statements above; the failure-handler role can read and write only
-  `images/*/status.json`, delete only under `images/`, and read only the PDFs and their versions and
+  `images/*/status.json` and `project.json` (and delete `project.json`, to finish a project's
+  delete), delete only under `images/`, and read only the PDFs and their versions and
   metadata (`s3:GetObject`, `s3:GetObjectVersion` on `pdf/*`), with `s3:ListBucket` on `users/` so
   a missing object gives 404.
 - Unit: a sample destination record gives the right `status.json`, and no page images are left; each
@@ -4242,6 +4248,9 @@ In this order:
   earlier one over `ready`; no status file with the PDF there and with it gone); a status written
   between the read and the write (a 412) is read again, and one deleted (a 404) stops it; a
   record with no key or no `sequencer` raises (so it goes to the DLQ).
+- Unit, `project.json`: after `failed` is written, the status file is `ready` in it and the deleted
+  images' entries are gone; a project found `deleted` is deleted completely; a crashed run's
+  `pending` entries are handled as the processing Lambda handles them.
 - Integration (`tests/integration/test_processing_failure.py`):
   - Upload the 4-page fixture and wait for `ready`. Invoke the processing Lambda (its name from the
     `ProcessingFunctionName` output) **asynchronously** (`InvocationType="Event"`) with an event for
@@ -4424,6 +4433,11 @@ waits for Stage 24.
   specification, its `text/{fileId}.json`), and returns 204. The order matters to a processing run
   still working on the file (Stage 14, *A file or project deleted*). Earlier versions are removed
   later by the bucket's lifecycle rule, as for a project.
+  It uses the project's `project.json` (AD-43): it deletes only the files `project.json` lists
+  for that file id, and removes their entries once they are deleted. Step 1 decides whether a file
+  needs a `deleted` state of its own in `project.json`, so that a writer (the processing Lambda, the
+  failure handler) can tell a deleted file from a deleted project, and records it in
+  `data-design.md`.
 - `lambdas/api/project_store.py`: `delete_file(sub, project_id, file_id)`, doing the deletes above.
 - `scripts/ops/user_projects.py` needs no change.
 
@@ -4433,7 +4447,8 @@ their own):
 - `lambdas/api/pdfs.py`: the upload request can mark the file as a specification, saved with the
   file in the project's details.
 - `lambdas/processing/handler.py`: for a specification, extracts each page's text with `pdftotext`
-  into `text/{fileId}.json` instead of making images, then writes `ready`.
+  into `text/{fileId}.json` instead of making images, then writes `ready`. The text file is added to
+  `project.json` as `pending` before it is written and set to `ready` after, as the images are.
 - `lambdas/api/`: a route giving a short-lived download link to that text, as Stage 16 does for
   images.
 
@@ -4474,7 +4489,8 @@ In this order:
   - the specification page shows the text the server returns.
 - Unit (`take-off-backend`), the file delete: 204, and the PDF, the status file and every image are
   gone, in that order; a file with only a status file (failed) is deleted; another user's project, an
-  unknown file and an invalid `fileId` give 404; other files in the project are untouched.
+  unknown file and an invalid `fileId` give 404; other files in the project are untouched. The
+  deleted files' entries are gone from `project.json`, and the other files' are unchanged.
 - Unit (`take-off-backend`): a specification's upload is marked as one; the processing Lambda writes
   its text, one string per page, and no images.
 - Integration (`take-off-backend`, `tests/integration/test_pdf_delete.py`): upload the 4-page fixture,
@@ -4580,7 +4596,9 @@ server has the PDF the user is marking up.
 
 **S3 layout:** `users/{sub}/projects/{projectId}/legend/{fileId}/{page}-{box}-{row}.png`, written only
 by the `legend` Lambda. A new scan of the same page replaces that page's symbols. Add it to
-`architecture/data-design.md`.
+`architecture/data-design.md`. Each symbol image is added to the project's `project.json` as
+`pending` before it is written and set to `ready` after (AD-43), so a project delete removes it;
+`ProjectDeleted` gives 404, and `ProjectBusy` and `ConflictingUpdate` give 503.
 
 **Python files** (in `take-off-backend`)
 
@@ -4859,8 +4877,9 @@ Anything kept in the browser, either way, is still kept per user (Stage 10).
   latest copy, marked as saved or not, so nothing is lost if a save fails.
 - **When a save fails.** The SPA shows that changes aren't saved yet, and tries again (every 30
   seconds, and when the connection returns). 413 (too large) and 400 (refused by the schema) aren't
-  retried: they show an error, and the browser copy is kept. A refused account (403) is handled as in
-  Stage 8.3.
+  retried: they show an error, and the browser copy is kept. 503 (the project is busy, or another
+  save of the same file hasn't finished: `project.json`, AD-43) is retried like any failed save. A
+  refused account (403) is handled as in Stage 8.3.
 - **Two tabs or computers.** Two places editing the same project could overwrite each other's work.
   Recommended (DN-28): the API's `PUT` takes `If-Match` with the file's ETag, as `projects.json`
   does (AD-6), and answers 412 if the file has changed; the SPA then tells the user the project was
@@ -4890,6 +4909,10 @@ loss of connection, not working offline. Data that stays in the browser isn't ba
 
 - `lambdas/api/schemas/`: a schema for each data file.
 - `lambdas/api/data_files.py`: `If-Match` and 412, if chosen; the response's `ETag`.
+- Any new kind of file in a project is added to its `project.json` as `pending` before it is written
+  and set to `ready` after (AD-43), and its writer handles `ProjectDeleted` (404), `ProjectBusy` and
+  `ConflictingUpdate` (503). A user-level data file is outside any project, so this doesn't apply
+  to it.
 - A route for the user's own data file, if DN-28 keeps price lists or item types on the server.
 - `architecture/data-design.md` in `theserver`: the files and what they hold.
 
@@ -4943,9 +4966,11 @@ AWS account affecting each other (AD-14).
 - `infra/takeoff_infra/stacks/monitoring.py`: SNS alarm topic with an email subscription; alarms
   for API 5xx rate, Lambda errors and throttles, processing Lambda duration close to 80 seconds (when
   it stops, Stage 14), total time from upload to status over 2 minutes (NF-4; a metric filter on the
-  processing Lambda's log), messages in the failure queue's DLQ; log retention on every log group (for example
-  30 days in dev and test, 1 year in prod); reserved concurrency for dev and test Lambdas
-  so they can't use up prod's capacity; an AWS Budgets alert.
+  processing Lambda's log), messages in the failure queue's DLQ; a daily check (a scheduled Lambda
+  or a metric) for `project.json` entries left `pending` (AD-43), which block later writes of that
+  file and keep a deleted project's `project.json` (decide then whether to expire them); log
+  retention on every log group (for example 30 days in dev and test, 1 year in prod); reserved
+  concurrency for dev and test Lambdas so they can't use up prod's capacity; an AWS Budgets alert.
 - `infra/takeoff_infra/stacks/api.py`: review the API throttling limits (AD-24) against the
   expected prod load before prod opens to users, and set them per environment if prod
   needs more.
@@ -4964,10 +4989,11 @@ AWS account affecting each other (AD-14).
   using the fixture PDFs and `composite-20-slowest-pages.pdf`, and prints the recommended memory
   size (P-4). The memory and the number of pages rendered at once (`PAGES_AT_ONCE`, Stage 14.1) are
   tuned together: for each N tried (for example 2, 3 and 4), Power Tuning finds the cheapest memory
-  that keeps the composite PDF within the 80 seconds of run time, with a margin. The Power Tuning state
-  machine is deployed by CDK in a dev-only stack, so its roles follow AD-17 (named
-  `Takeoff-*`, with `Takeoff-boundary`). Add Step Functions to `Takeoff-cf-exec` and
-  `Takeoff-boundary` first.
+  that keeps the composite PDF within the 80 seconds of run time, with a margin.
+  Review the processing Lambda's waits for a `pending` entry (`PENDING_ATTEMPTS` and
+  `PENDING_WAIT_SECONDS`) with the same runs. The Power Tuning state machine is deployed by CDK in
+  a dev-only stack, so its roles follow AD-17 (named `Takeoff-*`, with `Takeoff-boundary`). Add
+  Step Functions to `Takeoff-cf-exec` and `Takeoff-boundary` first.
 
 **AWS resources**
 
@@ -5033,6 +5059,9 @@ AWS account affecting each other (AD-14).
   test, smoke for prod).
 - `infra/takeoff_infra/config.py`: final settings for test and prod (retain policies, no test
   client in prod). Custom domains and SES email come in Stage 23.
+- **`project.json`** (AD-43): projects in test and prod are created with one, so
+  `just add-project-files` isn't run there. Once dev's projects have it, remove
+  `scripts/ops/add_project_files.py`, its unit tests, its `just` recipe and its README row.
 
 **AWS resources**
 

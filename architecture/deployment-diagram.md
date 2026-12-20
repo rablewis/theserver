@@ -89,7 +89,7 @@ flowchart LR
 | API Gateway HTTP API | Public API endpoint. Its JWT authorizer rejects requests without a valid Cognito token (except an OPTIONS request, which does not require authentication). |
 | API Lambda (Python) | Manages projects and JSON data, issues presigned URLs for PDF uploads and image downloads, and issues the site's signed cookies, which last an hour (AD-39). Takes the user's identity from the verified `sub` claim, and refuses users whose `sub` isn't authorised in the users table. |
 | S3 data bucket | Private, encrypted, versioned storage. Each user's objects live under `users/{sub}/`. Layout in [`data-design.md`](data-design.md). |
-| Processing Lambda (Python) | Triggered when a PDF is uploaded. Renders each page with Poppler's `pdftocairo` (AD-41) to a gzipped SVG and a 36 DPI PNG preview (AD-42), and records the PDF's processing status in a `status.json` beside them. Invoked with no automatic retries. |
+| Processing Lambda (Python) | Triggered when a PDF is uploaded. Renders each page with Poppler's `pdftocairo` (AD-41) to a gzipped SVG and a 36 DPI PNG preview (AD-42), and records the PDF's processing status in a `status.json` beside them. Lists each file it writes in the project's `project.json` (AD-43), and finishes the delete of a project it finds deleted. Invoked with no automatic retries. |
 | SQS queue | On-failure destination for the processing Lambda. Receives a record of each run that crashed or timed out. |
 | Failure-handler Lambda (Python) | Reads the queue and marks the affected PDF `failed` in its `status.json`, so it never stays in `processing`. |
 | SQS dead-letter queue | Receives a message from the SQS queue when the failure-handler Lambda hasn't been able to process it after 3 receives. |

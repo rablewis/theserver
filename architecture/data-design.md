@@ -11,6 +11,7 @@ and decisions AD-3, AD-6 to AD-12, AD-25, AD-32 to AD-35, AD-41 and AD-42 in [`d
 users/{sub}/
 ├── projects.json                        # project list: IDs, names and timestamps
 └── projects/{projectId}/                # one folder per project
+    ├── project.json                     # every file in the folder, with its status
     ├── pdf/{fileId}.pdf                 # uploaded PDFs, normally 1–2, not limited (≤ 20 MB each)
     ├── images/{fileId}/status.json      # processing status for that PDF
     ├── images/{fileId}/{n}.svg          # one SVG per PDF page (n = 1, 2, …), gzipped
@@ -104,6 +105,53 @@ created, renamed or deleted. Each update reads the file, changes it, and writes 
 `If-Match: <ETag>`. If the write fails because the file changed in the meantime
 (HTTP 412, e.g. two browser tabs), the Lambda reads it again and retries.
 
+## A project's files (`project.json`)
+
+Each project's folder has a `project.json` that lists every file in the folder, so that a project
+delete removes exactly those files, including any written while it runs.
+
+```json
+{
+  "id": "01JC8Z6Q4V7K3M2N9P0R5S1T2V",
+  "status": "ready",
+  "files": [
+    {"path": "data/takeoff.json", "status": "ready"},
+    {"path": "pdf/01JD2M7K8Q3R5S9T0V1W2X3Y4Z.pdf", "status": "ready"},
+    {"path": "images/01JD2M7K8Q3R5S9T0V1W2X3Y4Z/status.json", "status": "ready"},
+    {"path": "images/01JD2M7K8Q3R5S9T0V1W2X3Y4Z/1.svg", "status": "pending"}
+  ]
+}
+```
+
+- `status` is `ready`, or `deleted` once a delete has started. Each path is relative to the
+  project's folder, and each file's `status` is `pending` (being written), `ready` (written) or
+  `deleted` (being deleted).
+- It is created, `ready` with no files, when the project is created.
+- **Before a file is written**, its entry is added as `pending` (or set to `pending` again if it is
+  there): by the API Lambda before it saves a data file, and before it gives an upload link for a
+  PDF; by the processing Lambda before it writes a status file and before it saves each page's SVG
+  and preview (one entry each). If the project's `status` is `deleted`, nothing is added and the
+  write is refused (404 from the API). If the entry is `pending` already (another write of the
+  same file hasn't finished), nothing is changed and the write is refused: the API answers 503,
+  and the processing Lambda (another run of the same file is saving it) waits and tries again a
+  few times, then fails the run.
+- **After a file is written**, its entry is set to `ready`. A PDF's is set by the processing Lambda
+  when the upload's event arrives. This is done even if the project has become `deleted`; the
+  writer then follows the delete steps, which delete its file. Only if `project.json` can't be
+  updated (it kept changing, or it is gone) does the writer delete the file it wrote, leaving
+  `project.json` as it is (the entry stays `pending`).
+- Files the processing Lambda deletes (page images above the page count, the images of a failed
+  file, a PDF it couldn't use) have their `ready` entries removed.
+- **Every change is conditional**, as for `projects.json`: written with `If-Match` (or
+  `If-None-Match: *` when it is created) and made again on a fresh copy after a 412.
+- Each time `project.json` is read and its `status` is `deleted`, the steps for deleting the project
+  (below) are followed.
+- An entry can stay `pending` for good (an upload link never used, or a write that failed after its
+  entry was added); a deleted project with one keeps its `project.json`.
+
+Projects created before `project.json` was added are given one, listing the files already in their
+folders as `ready`, by `just add-project-files <env>` in `take-off-backend` (run once).
+
 ## Processing status (`images/{fileId}/status.json`)
 
 ```json
@@ -130,7 +178,9 @@ a run ignores an event whose `sequencer` is no later than the status file's, tak
 an earlier one, and stops, writing and deleting nothing, when a later run has taken it. On `ready` a
 run deletes any page images above `pages`, and on `failed` all of them, so none are left from an
 earlier upload. If the file, or its project, is deleted while it is processed, the run finds the
-status file gone, deletes the page images and writes no status. The failure handler follows the same
+status file gone, deletes the page images and writes no status. A run also keeps the file's entries in the project's `project.json` (above): the PDF's is set to
+`ready` when the run starts, and the status file and page images are `pending` while they are
+written. A run that finds its project deleted finishes the delete and stops. The failure handler follows the same
 rules. The details are in Stages 14 and 15 of [`../development-plan.md`](../development-plan.md).
 
 ## Page limit
@@ -260,12 +310,14 @@ sequenceDiagram
     participant Proc as Processing Lambda
 
     App->>API: POST /v1/projects/{id}/pdfs {fileName}
+    API->>S3: add pdf/{fileId}.pdf to project.json (pending)
     API-->>App: presigned POST (key pdf/{fileId}.pdf, application/pdf, ≤ 20 MB)
     App->>S3: upload PDF directly
     S3-->>Proc: ObjectCreated event (key starts users/ and ends .pdf)
     Proc->>Proc: check the key is users/{sub}/projects/{id}/pdf/{fileId}.pdf (ignore any other)
-    Proc->>S3: write images/{fileId}/status.json (processing)
-    Proc->>S3: read PDF, write images/{fileId}/{n}.svg and {n}.png
+    Proc->>S3: set the PDF ready in project.json
+    Proc->>S3: write images/{fileId}/status.json (processing; pending, then ready, in project.json)
+    Proc->>S3: read PDF, write images/{fileId}/{n}.svg and {n}.png (each pending, then ready)
     Proc->>S3: write status.json (ready or failed)
     loop until ready or failed
         App->>API: GET /v1/projects/{id}
@@ -278,8 +330,19 @@ sequenceDiagram
 ### Delete a project
 
 The API Lambda removes the entry from `projects.json` first, so the project disappears from
-the list straight away. It then deletes every object in the project's folder. Old object
-versions are removed later by the lifecycle rule.
+the list straight away. Then, using the project's `project.json`:
+
+1. Set its `status` to `deleted`, and the `status` of every `ready` file to `deleted`.
+2. Delete those files from S3.
+3. Remove their entries from `project.json`.
+4. If any entry is `ready` again (a file finished being written meanwhile), go back to 1. If only
+   `pending` entries are left, stop: each writer finds the project deleted when it sets its file
+   `ready`, and then follows these steps, which delete its file. If no entries are left, delete
+   `project.json`.
+
+A delete that stopped part way (the project gone from `projects.json`, its `project.json` left) is
+finished by calling `DELETE /v1/projects/{id}` again. Old object versions are removed later by the
+lifecycle rule.
 
 ## API outline (draft)
 
@@ -293,7 +356,7 @@ Every route needs a valid access token (401 otherwise) and an authorised user (4
 | `POST /v1/projects` | Create a project with a name. |
 | `GET /v1/projects/{id}` | Project details: the files in its folder and their processing status. |
 | `PATCH /v1/projects/{id}` | Rename a project. |
-| `DELETE /v1/projects/{id}` | Delete a project and all its files. |
+| `DELETE /v1/projects/{id}` | Delete a project and all its files (the files its `project.json` lists). |
 | `POST /v1/projects/{id}/pdfs` | Get a presigned upload for a new PDF. |
 | `DELETE /v1/projects/{id}/pdfs/{fileId}` | Delete one file: its PDF, its images and its status file (Stage 17). |
 | `GET /v1/projects/{id}/images/{fileId}/{n}` | Get short-lived download URLs for a page's SVG and its preview. |
