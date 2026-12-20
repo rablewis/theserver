@@ -3583,7 +3583,8 @@ In this order:
 ## Stage 14: Image generation
 
 **Status: complete** (2026-12-19), apart from two manual checks moved to Stage 14.1: the time for
-20 real drawings, and the images by eye (no real drawing could be processed in time here).
+20 real drawings, and the images by eye (no real drawing could be processed in time here). Both
+were done there (2026-12-20).
 Deployed to dev (`take-off-backend` commit `633ad46`).
 
 - **Done:** steps 1–4, in `take-off-backend` `633ad46`.
@@ -3651,17 +3652,18 @@ SVG, and `tests/fixtures/pdfs/samples/composite-20-slowest-pages.pdf` is there f
 **Time limit (NF-4).** The 2 minutes run from the upload completing to the images being ready, so they
 cover the whole system, not just the Lambda:
 
-| Step | Estimate | Measured (2026-12-19) | Allowance |
+| Step | Estimate | Measured (2026-12-19; Stage 14.1: 2026-12-20) | Allowance |
 | --- | --- | --- | --- |
 | S3 delivers the upload event and Lambda starts the run | 1–5 seconds | 0.7–0.8 s warm, 1.2–1.4 s cold | 15 seconds |
-| Cold start (container image with Python and Poppler); none if the Lambda is warm | 2–5 seconds | 0.31–0.61 s | 10 seconds |
-| The run itself: the Lambda's **timeout** | Bounded in Stage 13 (SVGs of 20 real pages: 39–374 s; previews add about 1 s a page in WSL); measured here | `pages-20.pdf`: 3.2–3.5 s warm, 3.5–3.7 s cold. 20 real drawings: about 90–95 s one page at a time (stopped at 80.6 s after 17 pages), so Stage 14.1 renders pages in parallel | **90 seconds** |
+| Cold start (container image with Python and Poppler); none if the Lambda is warm | 2–5 seconds | 0.31–0.61 s; Stage 14.1: 0.29 s and 1.10 s | 10 seconds |
+| The run itself: the Lambda's **timeout** | Bounded in Stage 13 (SVGs of 20 real pages: 39–374 s; previews add about 1 s a page in WSL); measured here | One page at a time at 2 GB: `pages-20.pdf` 3.2–3.5 s warm, 3.5–3.7 s cold; 20 real drawings about 90–95 s (stopped at 80.6 s after 17 pages). Stage 14.1, 2 pages at once at 3,008 MB: `pages-20.pdf` 4.7–5.3 s warm, 4.7 s cold; 20 real drawings **51.4–51.7 s warm, 52.6 s cold** | **90 seconds** |
 | Margin | | | 5 seconds |
-| **Total** | | `pages-20.pdf`: 3.9–4.2 s warm, 4.8–5.5 s cold | **120 seconds** |
+| **Total** | | `pages-20.pdf`: 3.9–4.2 s warm, 4.8–5.5 s cold; Stage 14.1: 5.8–6.0 s warm, 6.6 s cold. 20 real drawings (Stage 14.1): 52.0–52.8 s warm, 54.4 s cold | **120 seconds** |
 
 - The estimates were for planning. The measurements are from 3 warm and 3 cold uploads of
   `pages-20.pdf` (generated, simple pages) and one warm upload of `composite-20-slowest-pages.pdf`;
-  Stage 14.1 measures 20 real drawings again.
+  Stage 14.1 measured both again, rendering 2 pages at once, with 3 warm uploads and 1 cold upload
+  of each (its status has the runs).
 - **Event delivery:** AWS says notifications usually arrive in seconds but "can sometimes take a minute
   or longer", and gives no maximum. If delivery takes more than its allowance, a long run can miss NF-4,
   whatever the timeout is. The total time is logged, and Stage 21 adds an alarm.
@@ -3998,9 +4000,10 @@ In this order:
 
 **Manual / sanity checks**
 
-- **The images by eye: moved to Stage 14.1** (2026-12-19), because no real drawing was processed
-  here: the composite PDF failed and its images were deleted, and `pages-20.pdf` has only generated
-  pages. (It was: open a few SVGs and previews from the S3 console and compare with the PDF.)
+- **The images by eye: moved to Stage 14.1** (2026-12-19; done there 2026-12-20), because no
+  real drawing was processed here: the composite PDF failed and its images were deleted, and
+  `pages-20.pdf` has only generated pages. (It was: open a few SVGs and previews from the S3
+  console and compare with the PDF.)
 - Build the image locally and check `poppler-data` isn't in it: `docker run --rm --entrypoint ls
   <image> /usr/share/poppler` fails with "No such file or directory" (AD-41). **Done** (2026-12-19):
   built from `5acaa9e`, it fails as expected, and `rpm -q` reports `poppler-data` not installed
@@ -4010,9 +4013,9 @@ In this order:
   several more times. Compare the logged times with the table: event delivery (the time from
   `eventTime` to the handler starting, less any cold start), the cold start (`Init Duration` in the log's
   `REPORT` line), the run, and the total. Update the estimates here and in `data-design.md`.
-  - **The run with real drawings: moved to Stage 14.1** (2026-12-19), because the warm run took too
-    long (*Status*, above). Stage 13 left this to here: its bounds were 39 s (WSL, x86) to
-    374 s (arm64 emulated) for 20 pages. The fixture's pages are simple, so also upload
+  - **The run with real drawings: moved to Stage 14.1** (2026-12-19; done there 2026-12-20),
+    because the warm run took too long (*Status*, above). Stage 13 left this to here: its bounds
+    were 39 s (WSL, x86) to 374 s (arm64 emulated) for 20 pages. The fixture's pages are simple, so also upload
     `tests/fixtures/pdfs/samples/composite-20-slowest-pages.pdf` (20 of the slowest real pages,
     6.4 MB; not committed), warm and cold. Its previews add to the time: in WSL about 1 s a page
     (Stage 13), so its run there might take 60–65 s. It must reach `ready` within the 80 seconds
@@ -4029,12 +4032,52 @@ In this order:
 
 ## Stage 14.1: Render pages in parallel
 
-**Status: in progress.** Step 1 is done (`just deploy-access`, 2026-12-19). Step 3's first
+**Status: complete** (2026-12-20). 20 real drawings are `ready` in about 52 s of run time, warm
+and cold, inside the 80 seconds. Step 1 is done (`just deploy-access`, 2026-12-19). Step 3's first
 `just deploy dev` (2026-12-19) failed and rolled back: the account's Lambda quota allows at most
 **3,008 MB** of memory for now (AWS gives new accounts lower memory and concurrency quotas and raises
 them with use; above that only through an AWS Support case). So this stage uses **3,008 MB and 2
 pages at once** instead of 6,144 MB and 3. The intention is to move to 6,144 MB and 3 pages at once
-as soon as the quota is raised. `just integration dev` passes. Step 5's timing runs are still to do.
+as soon as the quota is raised. `just integration dev` passes, and step 3's deploy shows the two
+remaining ECR actions are enough.
+
+**The run with real drawings** (2026-12-20, `composite-20-slowest-pages.pdf`, 3,008 MB, 2 pages at
+once): all four runs reached `ready`, with about 27 seconds of the 80 to spare.
+
+| Run (UTC) | Start | Run (`Duration`) | `ready` after the upload | Most memory used | Slowest page |
+|---|---|---|---|---|---|
+| 17:55:01 | cold (`Init Duration` 1.10 s) | 52.6 s | 54.4 s | 599 MB | page 1, 6.40 s |
+| 17:58:57 | warm | 51.7 s | 52.7 s | 599 MB | page 1, 6.67 s |
+| 18:00:15 | warm | 51.6 s | 52.8 s | 605 MB | page 11, 5.68 s |
+| 18:01:34 | warm | 51.4 s | 52.0 s | 609 MB | page 6, 6.43 s |
+
+Each run's pages took 48.6–49.5 s of SVG rendering and 40.9–41.6 s of previews in all, about 90 s
+of work done in about 52 s: about 1.75 times as fast as one page at a time (Stage 14 stopped after
+17 pages at 80.6 s), close to the 1.7 vCPUs. The estimate was roughly 55 s. The most memory used
+(599–609 MB, against Stage 14's 446 MB at one page at a time) is about a fifth of the 3,008 MB.
+
+**`pages-20.pdf`** (2026-12-20, 3,008 MB, 2 pages at once): all four runs reached `ready`.
+
+| Run (UTC) | Start | Run (`Duration`) | `ready` after the upload | Most memory used |
+|---|---|---|---|---|
+| 20:35:55 | cold (`Init Duration` 0.29 s) | 4.7 s | 6.6 s | 126 MB |
+| 20:37:18 | warm | 4.7 s | 5.8 s | 129 MB |
+| 20:37:31 | warm | 4.8 s | 5.9 s | 132 MB |
+| 20:37:44 | warm | 5.3 s | 6.0 s | 132 MB |
+
+The runs are about 1.3 s longer than Stage 14's (3.2–3.5 s warm, 3.5–3.7 s cold), though the
+rendering took less time (0.4 s of SVGs and 0.6 s of previews in all, against 0.4 s and 0.9 s), so
+the extra time is spent elsewhere in the run; not yet looked into. It is far inside the 80 seconds.
+The most memory used is about the same as Stage 14's 125 MB.
+
+**The images by eye** (2026-12-20): the composite PDF's SVGs and previews look as the PDF does,
+including the slowest pages and those with large raster images. Rendering in parallel changed
+nothing in them.
+
+**Step 5 done** (2026-12-20): the times are in Stage 14's time table, `data-design.md` (*Time
+limit*) and P-4.
+
+- **Next:** Stage 15.
 
 **Goal:** a PDF of 20 real drawings is `ready` within the 80 seconds of run time (NF-4, P-4), warm and
 cold, with a clear margin. Stage 14 rendered `composite-20-slowest-pages.pdf` one page at a time and
@@ -4151,7 +4194,7 @@ In this order:
   has an `Init Duration`). Each must reach `ready` within the 80 seconds of run time, with time
   to spare. If it doesn't, the 3,008 MB quota leaves no room to raise the memory: record the
   times, and choose between waiting for the quota to be raised and splitting a PDF's pages across
-  several Lambda runs. The cheapest setting is still Stage 21's.
+  several Lambda runs. The cheapest setting will be determined in Stage 21 (Monitoring, limits and tuning).
 - `pages-20.pdf` warm and cold: compare with Stage 14's times.
 - The most memory used (the `REPORT` line's `Max Memory Used`) stays well under 3,008 MB.
 - **The images by eye** (moved from Stage 14, where no real drawing was processed): once the

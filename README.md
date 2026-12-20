@@ -42,16 +42,13 @@ each page's images on the server.
   each user's saved work in the browser apart; Stage 11 (2026-12-10), which saves and returns a
   project's JSON data files through the API; Stage 12 (2026-12-12), which uploads PDFs straight to
   the data bucket through short-lived links; Stage 13 (2026-12-14), a local spike that chose
-  Poppler's `pdftocairo` to render pages to SVG (AD-41) and how the SPA shows them (AD-42); and
+  Poppler's `pdftocairo` to render pages to SVG (AD-41) and how the SPA shows them (AD-42);
   Stage 14 (2026-12-19), which turns each uploaded PDF of up to 20 pages into an SVG and a PNG
-  preview a page, in the background, with its progress in a status file.
-- **Stage 14's open point:** 20 simple pages are ready in about 4–6 seconds, but 20 of the slowest
-  real drawings would take about 90–95 seconds rendered one page at a time, more than the 80 allowed.
-  Its checks with real drawings are done in Stage 14.1.
-- **In progress:** Stage 14.1, rendering pages in parallel with more memory so that real drawings fit
-  the 2-minute limit, and removing two ECR permissions Stage 14 found unused (done, 2026-12-19). The
-  account's Lambda quota allows at most 3,008 MB for now, so it renders 2 pages at once at 3,008 MB
-  instead of 3 at 6 GB, until the quota is raised.
+  preview a page, in the background, with its progress in a status file; and Stage 14.1
+  (2026-12-20), which renders 2 pages at once at 3,008 MB, so that 20 of the slowest real drawings
+  are ready in about 52 seconds of run time instead of about 90–95, inside the 80 allowed. It is to
+  move to 3 pages at once at 6 GB when the account's Lambda memory quota is raised.
+- **Next:** Stage 15.
 - **test and prod** are set up in Stage 22.
 
 Each stage in the plan shows its own status. Questions that are still open are listed in

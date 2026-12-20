@@ -196,23 +196,25 @@ generates no images. The file is still listed, as `failed`, from its status file
 Images must be ready within 2 minutes (120 seconds) of the upload completing (NF-4). That covers the
 whole system, not just the processing Lambda, so the time is shared out:
 
-| Step | Estimate | Measured in Image Generation stage | Allowance |
+| Step | Estimate | Measured in Image generation stages | Allowance |
 | --- | --- | --- | --- |
 | S3 delivers the upload event and Lambda starts the run | 1–5 seconds | 0.7–0.8 s warm, 1.2–1.4 s cold | 15 seconds |
-| Cold start (container image with Python and Poppler); none if the Lambda is warm | 2–5 seconds | 0.31–0.61 s | 10 seconds |
-| The run itself: the Lambda's **timeout** | Measured in Stages 13, 14 and 14.1 | 20 simple pages: 3.2–3.7 s. 20 real drawings, one page at a time: about 90–95 s, so Stage 14.1 renders pages in parallel | **90 seconds** |
+| Cold start (container image with Python and Poppler); none if the Lambda is warm | 2–5 seconds | 0.29–1.10 s | 10 seconds |
+| The run itself: the Lambda's **timeout** | Measured in Stages 13, 14 and 14.1 | 2 pages at once at 3,008 MB: 20 real drawings 51.4–52.6 s; 20 simple pages 4.7–5.3 s. (One page at a time at 2 GB: real drawings about 90–95 s; simple pages 3.2–3.7 s) | **90 seconds** |
 | Margin | | | 5 seconds |
-| **Total** | | 20 simple pages: 3.9–4.2 s warm, 4.8–5.5 s cold | **120 seconds** |
+| **Total** | | 20 real drawings: 52.0–54.4 s. 20 simple pages: 5.8–6.6 s (one page at a time: 3.9–5.5 s) | **120 seconds** |
 
 The estimates are confirmed or corrected in Stages 14 and 14.1 of
 [`../development-plan.md`](../development-plan.md). The cold start allowance is Lambda's limit for
 starting a function: a start that takes longer is tried again inside the 90 seconds.
 
-The measurements (2026-12-19) are from 3 warm and 3 cold uploads of a 20-page fixture with simple
-pages, and one warm upload of 20 real drawings. Rendered one page at a time, the drawings took about
-4.4 seconds a page, so all 20 needed more than the 80 seconds of run time allowed. Stage 14.1
-renders 2 pages at once with more memory (3,008 MB, the most the account's Lambda quota allows for
-now; P-4), and measures the drawings again.
+The first measurements (2026-12-19) are from 3 warm and 3 cold uploads of a 20-page fixture with
+simple pages, and one warm upload of 20 real drawings. Rendered one page at a time, the drawings
+took about 4.4 seconds a page, so all 20 needed more than the 80 seconds of run time allowed. Stage
+14.1 renders 2 pages at once with more memory (3,008 MB, the most the account's Lambda quota allows
+for now; P-4). Measured again (2026-12-20, 3 warm uploads and 1 cold of each), the 20 real
+drawings took 51.4–51.7 s warm and 52.6 s cold, leaving about 27 of the 80 seconds to spare; the
+simple pages took about 1.3 s longer than one page at a time, still far inside the limit.
 
 - **Processing Lambda:** timeout 90 seconds. It stops when **10 seconds** are left (so up to 80
   seconds for reading the PDF, rendering and saving), writes `status: failed` with a "took too long"
