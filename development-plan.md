@@ -3688,8 +3688,8 @@ for every `failed` file, so the SPA can show the reason (Stage 17).
 deliver an event more than once, so two runs can work on the same `fileId`. Each event carries the
 upload's `versionId` (the bucket is versioned) and a `sequencer`, S3's order of the writes to one key:
 of two events for the same key, the one with the larger `sequencer` is the later upload (to compare
-them, pad the shorter on the right with zeros, then compare as strings). **The later upload always
-wins.** So:
+them, pad the shorter on the left with zeros, then compare as strings, as AWS documents). **The
+later upload always wins.** So:
 
 - `status.json` records the run's `sequencer` and the PDF's `versionId` (`pdfVersion`).
 - **Taking the status file.** At the start the handler reads `status.json` and keeps its ETag.
@@ -4207,23 +4207,53 @@ In this order:
 
 ## Stage 15: Processing failure handling
 
+**Status: not started.**
+
 **Goal:** a PDF never stays in `processing`: if making its images crashes or times out, its status
 becomes `failed` (AD-10).
 
+**Before this stage:** Stages 14 and 14.1 are complete, and `project.json` (AD-43) is deployed to
+dev with `just integration dev` passing. Docker's arm64 emulation is registered (Stage 14, *Before
+this stage*), since `just deploy dev` still builds the processing Lambda's image.
+`common.status.is_later` pads the shorter `sequencer` on the left, as AWS documents (fixed
+2026-12-20, after Stage 14.1; Stage 14, *More than one run*): commit it before step 1, since the
+failure handler reuses it; it reaches dev with step 3's deploy, if not before.
+
+**How it is triggered.** S3 invokes the processing Lambda asynchronously with no retries
+(`retry_attempts=0`, Stage 14). A run that raises or times out (not one that stops itself and
+writes `failed`) is sent at once to its on-failure destination, the failure queue, as a record whose
+`requestPayload` is the S3 event. The queue's event source invokes the failure handler; a record it
+fails on 3 times goes to the dead-letter queue.
+
 **Python files**
 
-- `lambdas/failure_handler/handler.py`: reads on-failure destination records from SQS,
-  takes the S3 key, `sequencer` and, if it has one, `versionId` from `requestPayload`, and writes
-  `status: failed` with an error message, by Stage 14's rule that the later upload wins (*More than
-  one run*). It reads `status.json` first (`common.status`, Stage 14), then:
+- `lambdas/failure_handler/handler.py`: reads on-failure destination records from SQS, one at a
+  time (batch size 1). For each record in `requestPayload.Records` it takes the S3 key (decoded
+  with `unquote_plus`, as the processing Lambda does), `sequencer` and, if it has one, `versionId`,
+  and writes `status: failed` with the error "Preparing the drawing failed." (a constant, as the
+  processing Lambda's messages are; the SPA shows it), by Stage 14's rule that the later upload
+  wins (*More than one run*). It reads `status.json` first (`common.status`, Stage 14), then:
   - **a later `sequencer`** than the record's: a later run has the file, so it changes nothing;
   - **the same `sequencer`**: changes nothing if the status is `ready` or `failed` (the run finished),
     and writes `failed` if it is still `processing`;
   - **an earlier `sequencer`**: the crashed run was for a later upload, which is now the file, so it
     writes `failed`, even over a `ready` from the earlier upload;
   - **no status file**: writes `failed` if that version is still the PDF's current one (or, with no
-    `versionId`, if the PDF exists), with `fileName` from its metadata, and otherwise changes
-    nothing, because the file or its project was deleted (Stage 14, *A file or project deleted*).
+    `versionId`, if the PDF exists), and otherwise changes nothing, because the file or its project
+    was deleted (Stage 14, *A file or project deleted*).
+
+  The `failed` status records the **crashed run's** `sequencer`, and its `versionId` as
+  `pdfVersion` (none if the record has none), so later comparisons see the upload that now has the
+  file: if it kept an earlier upload's `sequencer`, a second delivery of the crashed upload's event
+  would count as later and render a version that has already failed. Its `fileName` comes from the
+  current PDF's metadata in every case (an earlier upload's status may have another name), or, if
+  the PDF has gone, from the status it replaces.
+
+  **A known limit:** S3 can deliver one event twice. The second run normally stops at once (*the
+  same upload has the status file*), but if it crashes before that, the failure handler sees the
+  same `sequencer` with `processing` and writes `failed` over the first run, which is still working
+  and then stops. This is rare (a crash in a run that does almost nothing), so it is accepted
+  rather than guarded with timing checks.
 
   Each write is conditional on the ETag it read (`IfNoneMatch="*"` if there was no status file); on
   a 412 it reads the status again and decides again, and on a 404 (deleted in between) it stops.
@@ -4233,14 +4263,55 @@ becomes `failed` (AD-10).
   Lambda does: the status file is added as `pending` before it is written and set to `ready` after,
   and the images it deletes have their entries removed; a project it finds `deleted` has its delete
   finished, and then it stops. A run that ended in `ProjectBusy` or `ConflictingUpdate` reaches it
-  as any other crash does, and may have left entries `pending`.
+  as any other crash does.
+
+  **A crashed run's `pending` entries.** A crashed run can leave entries `pending` that no writer
+  will finish: they would block every later write of those files (`add_pending` raises
+  `ConflictingUpdate`), including the failure handler's own write of the status file, and keep a
+  deleted project's `project.json` (`delete_project` stops while any entry is `pending`). `forget`
+  removes only `ready` entries, and a page saved as `pending` but never written has no object to
+  list. So once the failure handler has decided to write `failed`, it owns the file and takes its
+  entries over (`ProjectFile.take_over`, below): first the PDF's and the status file's, before it
+  adds the status file as `pending`; then, after writing `failed`, every entry under
+  `images/{fileId}/`, before it deletes the images. Each `pending` entry taken over is set to
+  `ready` if its object exists and removed if not, so the usual steps (`forget`, `delete_project`)
+  then work. When it decides to change nothing, it takes nothing over (a later run owns the
+  entries), unless a 412 changes its decision: by then it has taken over the PDF's and the status
+  file's entries. That is usually harmless (a later run's `pending` status entry becomes `ready`),
+  but if the later run was writing the file's first status file, the entry is removed because the
+  object doesn't exist yet, and that status file is then not listed, so a project delete leaves it.
+  The window is a few milliseconds between two writes, so this is a known limit too.
+- `lambdas/common/project_file.py`: `take_over(paths, exists)` sets each of `paths` that is
+  `pending` to `ready` if `exists(path)` and removes its entry if not, in one conditional write
+  (retried as other changes are); `ready` entries and paths with no entry are left alone. A project
+  found `deleted` has its delete finished, and `ProjectDeleted` is raised, as `add_pending` does.
+  With `paths` given as a folder (`images/{fileId}/`), every entry under it is taken over.
+  **Whether an object exists** is the caller's to say. The failure handler's role may read only the
+  status files and PDFs, so it uses a `HeadObject` only for the PDF and the status file; for the
+  images it uses one listing of `images/{fileId}/` (`s3:ListBucket`), the same listing its image
+  clean-up makes, and no `HeadObject` on an SVG or preview, which would be refused (403).
 - `infra/takeoff_infra/stacks/processing.py`: SQS queue as the processing Lambda's on-failure
-  destination, encrypted with SQS-managed keys (SSE-SQS, so no KMS key or permissions);
-  failure-handler Lambda (256 MB) with an SQS event source; a dead-letter queue for the failure
-  queue (after 3 receives). The queues are named `takeoff-<env>-processing-failures` and
-  `takeoff-<env>-processing-failures-dlq`, so the policies below can name them. Stack outputs
-  `FailureQueueUrl` and `FailureDlqUrl`, for the integration test (`ProcessingFunctionName` is
-  already output, from Stage 14).
+  destination (added to the event invoke config that `retry_attempts=0` already makes), encrypted
+  with SQS-managed keys (SSE-SQS, so no KMS key or permissions); a dead-letter queue for the failure
+  queue (after 3 receives), keeping messages for **14 days** (the most SQS allows; the default
+  4 days could lose a record over a long weekend before Stage 21's alarm exists). The queues are
+  named `takeoff-<env>-processing-failures` and `takeoff-<env>-processing-failures-dlq`, so the
+  policies below can name them. Stack outputs `FailureQueueUrl` and `FailureDlqUrl`, for the
+  integration test (`ProcessingFunctionName` is already output, from Stage 14).
+  - **The failure-handler Lambda:** a zip function on arm64 from the shared bundle
+    (`lambda_code()`, which has `common/`), 256 MB, **30-second timeout**, with an SQS event source
+    of **batch size 1**, so a record that fails is retried, and goes to the DLQ, on its own. The
+    failure queue's **visibility timeout is 180 seconds** (six times the function's timeout, as AWS
+    advises for SQS event sources; it must be at least the timeout, or the event source mapping is
+    refused). Its log group is in this stack with no name set, so it is named
+    `Takeoff-<env>-Processing-…`, which Stage 14's `ReadProcessingLogs` statement already covers.
+  - **Its role**, in this environment's bucket only: read and write `images/*/status.json` and
+    `project.json`; read the PDFs, by version too, and their metadata (`s3:GetObject`,
+    `s3:GetObjectVersion` on `pdf/*`); delete under `images/`; and, to finish a project's delete
+    (`delete_project` deletes every file the project lists), delete PDFs, data files and
+    `project.json`, as the processing Lambda's role may. `s3:ListBucket` on the bucket with **no
+    prefix condition**, as the processing Lambda's: a read carries no `s3:prefix`, so with one a
+    missing status file would give 403, not 404 (Stage 14).
 - `infra/takeoff_infra/access.py`. There is no SQS in any policy yet, and the event source mapping
   isn't a `function:` resource, so:
   - **`Takeoff-cf-exec`**: `sqs:*` on `arn:aws:sqs:eu-west-2:303770518256:takeoff-*`; the event source
@@ -4254,23 +4325,26 @@ becomes `failed` (AD-10).
   - **`Takeoff-devops-scripts`**: `lambda:InvokeFunction` on the dev and test processing Lambdas only
     (`function:Takeoff-dev-Processing-*` and `function:Takeoff-test-Processing-*`; integration tests
     never run against prod), and `sqs:GetQueueAttributes` on the `takeoff-*` queues, to check they
-    are empty.
+    are empty. The pattern also matches the failure handler, which is in the same stack; invoking
+    it by hand is harmless, so the pattern isn't narrowed.
   - Tests in `tests/infra/test_access.py` for each, and `tests/integration/test_access.py` that
     `takeoff-devops` can't invoke a prod function (the policy simulator).
-- `tests/resource_coverage.py`: the queues, their policies, the failure handler with its role, policy,
-  log group and event source mapping, and the processing Lambda's destination, each mapped to a test
-  in `tests/integration/test_processing_failure.py`.
+- `tests/resource_coverage.py`: the queues, the failure handler with its role, policy, log group and
+  event source mapping, and the processing Lambda's destination, each mapped to a test in
+  `tests/integration/test_processing_failure.py`. CDK grants the queue actions through the roles'
+  own policies, so there should be no `AWS::SQS::QueuePolicy`; list one only if the synth has it.
 
 **AWS resources**
 
-- SQS failure queue, SQS dead-letter queue, failure-handler Lambda, its log group and IAM role,
-  event invoke config on the processing Lambda.
+- SQS failure queue, SQS dead-letter queue, failure-handler Lambda, its log group, IAM role and
+  event source mapping. The processing Lambda's event invoke config (from Stage 14) gains the
+  on-failure destination.
 - `Takeoff-cf-exec`, `Takeoff-boundary` and `Takeoff-devops-scripts` changes (`just deploy-access`, by
   the administrator, before `just deploy dev`).
 
 In this order:
 
-1. `failure_handler/handler.py` and its unit tests; `just check`.
+1. `ProjectFile.take_over`, `failure_handler/handler.py` and their unit tests; `just check`.
 2. The `access.py` changes and their tests; `just check`; commit and push. The administrator runs
    `just deploy-access`.
 3. The stack changes, the infra tests and `tests/resource_coverage.py`; `just check`; commit and push;
@@ -4279,26 +4353,44 @@ In this order:
 
 **Automated tests**
 
-- Infra: the processing Lambda's on-failure destination is the queue; the failure queue has a DLQ;
-  the stack has the three outputs; `Takeoff-cf-exec`, `Takeoff-boundary` and `Takeoff-devops-scripts`
-  have exactly the new statements above; the failure-handler role can read and write only
-  `images/*/status.json` and `project.json` (and delete `project.json`, to finish a project's
-  delete), delete only under `images/`, and read only the PDFs and their versions and
-  metadata (`s3:GetObject`, `s3:GetObjectVersion` on `pdf/*`), with `s3:ListBucket` on `users/` so
-  a missing object gives 404.
-- Unit: a sample destination record gives the right `status.json`, and no page images are left; each
+- Infra: the processing Lambda's on-failure destination is the queue, and it still has no retries;
+  the failure queue has a DLQ (after 3 receives), which keeps messages for 14 days, and a
+  180-second visibility timeout; the failure handler is arm64, 256 MB, with a 30-second timeout
+  and an event source of batch size 1; the stack
+  has the three outputs; `Takeoff-cf-exec`, `Takeoff-boundary` and `Takeoff-devops-scripts` have
+  exactly the new statements above; the failure-handler role has exactly the access above: read
+  and write only `images/*/status.json` and `project.json`, read only the PDFs and their versions
+  and metadata, delete only under `images/`, the PDFs, the data files and `project.json`, and
+  `s3:ListBucket` on the bucket with no condition.
+- Unit: a sample destination record gives the right `status.json` (`failed`, with the record's
+  `sequencer`, its `versionId` as `pdfVersion` and the current PDF's `fileName`, even over an
+  earlier upload's status with another name; the fixed error message), and no
+  page images are left; after it, the crashed upload's event delivered again does nothing; each
   case of the rule above (a later `sequencer`; the same with `ready`, `failed` and `processing`; an
-  earlier one over `ready`; no status file with the PDF there and with it gone); a status written
-  between the read and the write (a 412) is read again, and one deleted (a 404) stops it; a
-  record with no key or no `sequencer` raises (so it goes to the DLQ).
+  earlier one over `ready`, and over `processing`, after which the earlier run, still going, saves
+  and writes nothing more; no status file with the PDF there and with it gone); a status written
+  between the read and the write (a 412) is read again, and one deleted (a 404) stops it; a record
+  with no key or no `sequencer` raises (so it goes to the DLQ); a key with percent-encoding is
+  decoded.
 - Unit, `project.json`: after `failed` is written, the status file is `ready` in it and the deleted
-  images' entries are gone; a project found `deleted` is deleted completely; a crashed run's
-  `pending` entries are handled as the processing Lambda handles them.
+  images' entries are gone; a project found `deleted` is deleted completely, PDFs and data files
+  too.
+- Unit, a crashed run's `pending` entries: with the status file, the PDF and some pages' images
+  left `pending` (some written, some not), the failure handler writes `failed`, the PDF's entry is
+  `ready`, no image entries or images are left, and a later upload of the file is then processed
+  (no `ConflictingUpdate`); in a project being deleted, its delete then finishes and `project.json`
+  is gone. When it changes nothing (a later `sequencer`), the entries are left `pending`.
+- Unit, `take_over`: a `pending` entry whose object exists becomes `ready`, one whose object doesn't
+  is removed, `ready` entries and missing paths are unchanged, a folder takes over every entry
+  under it, and a `deleted` project is deleted and raises `ProjectDeleted`. The failure handler's
+  take-over runs against a stand-in S3 that refuses a `HeadObject` on an image (as its role
+  would), and still finds which images exist.
 - Integration (`tests/integration/test_processing_failure.py`):
   - Upload the 4-page fixture and wait for `ready`. Invoke the processing Lambda (its name from the
     `ProcessingFunctionName` output) **asynchronously** (`InvocationType="Event"`) with an event for
-    that PDF's key with a later `sequencer` and no `versionId`. The Lambda crashes, and within 2
-    minutes `GET /v1/projects/{id}` shows the file `failed`, with its name, and no images.
+    that PDF's key with a later `sequencer` (the one in its `status.json` plus 1, as hex of the
+    same length, so it is later however it is padded) and no `versionId`. The Lambda crashes, and
+    within 2 minutes `GET /v1/projects/{id}` shows the file `failed`, with its name, and no images.
     (An event for a PDF that doesn't exist no longer makes the Lambda crash: since Stage 14 it is
     logged and ignored.)
   - The failure queue and DLQ are empty afterwards (`ApproximateNumberOfMessages` and
