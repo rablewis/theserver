@@ -4320,8 +4320,8 @@ fails on 3 times goes to the dead-letter queue.
     `TagResource`), which take `event-source-mapping:*` or `*` as their resource, in `eu-west-2`.
   - **`Takeoff-boundary`**: `sqs:SendMessage` (the processing Lambda's destination) and
     `sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:GetQueueAttributes`, `sqs:ChangeMessageVisibility`
-    (the failure handler's event source) on the `takeoff-*` queues; each role's own policy is
-    narrower.
+    (the failure handler's event source), and `sqs:GetQueueUrl` (CDK's grants give it to both roles),
+    on the `takeoff-*` queues; each role's own policy is narrower.
   - **`Takeoff-devops-scripts`**: `lambda:InvokeFunction` on the dev and test processing Lambdas only
     (`function:Takeoff-dev-Processing-*` and `function:Takeoff-test-Processing-*`; integration tests
     never run against prod), and `sqs:GetQueueAttributes` on the `takeoff-*` queues, to check they
@@ -4357,7 +4357,8 @@ In this order:
   the failure queue has a DLQ (after 3 receives), which keeps messages for 14 days, and a
   180-second visibility timeout; the failure handler is arm64, 256 MB, with a 30-second timeout
   and an event source of batch size 1; the stack
-  has the three outputs; `Takeoff-cf-exec`, `Takeoff-boundary` and `Takeoff-devops-scripts` have
+  has the four outputs (`ProcessingFunctionName`, `ProcessingLogGroupName`, `FailureQueueUrl`
+  and `FailureDlqUrl`); `Takeoff-cf-exec`, `Takeoff-boundary` and `Takeoff-devops-scripts` have
   exactly the new statements above; the failure-handler role has exactly the access above: read
   and write only `images/*/status.json` and `project.json`, read only the PDFs and their versions
   and metadata, delete only under `images/`, the PDFs, the data files and `project.json`, and
