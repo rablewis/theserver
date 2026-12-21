@@ -4408,7 +4408,8 @@ In this order:
 
 ## Stage 16: Image download
 
-**Status: not started.**
+**Status: complete** (2026-12-21). Deployed to dev (`take-off-backend` commit `113fbd7`);
+`just check`, `just integration dev` and the manual / sanity check pass.
 
 **Goal:** only a project's owner can download its images, through short-lived links from the API
 (DA-8, AD-9).
