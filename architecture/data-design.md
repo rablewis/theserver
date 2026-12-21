@@ -262,7 +262,9 @@ status file, which gives its name; it has no images). A `failed` file also has i
 
 The values can be put straight into the API's paths:
 
-- `images` holds page numbers, in numeric order, for `{n}` in `/images/{fileId}/{n}`;
+- `images` holds page numbers, in numeric order, for `{n}` in `/images/{fileId}/{n}`. Once `status` is
+  `ready` it holds every page, so its length is the PDF's page count. While `status` is `processing`
+  it holds only the pages saved so far, so it must not be used as the page count;
 - `data` holds names without `.json`, for `{name}` in `/data/{name}`. A name is 1–64 characters of
   `a-z`, `0-9` and `-`. `.json` is added only in the S3 key.
 

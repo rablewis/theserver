@@ -4408,35 +4408,82 @@ In this order:
 
 ## Stage 16: Image download
 
+**Status: not started.**
+
 **Goal:** only a project's owner can download its images, through short-lived links from the API
 (DA-8, AD-9).
 
+**Before this stage:** Stages 9, 12, 14, 14.1 and 15 are complete, so projects, uploads and each
+page's images are on dev. The API Lambda's role already has `s3:GetObject` on `users/*`, which the
+links use, and `s3:ListBucket`, so a missing image gives 404, not 403 (Stage 3). The data bucket's
+CORS already allows `GET` from the site and `http://localhost:5173` in dev. The SVGs are saved with
+`Content-Encoding: gzip` and `Content-Type: image/svg+xml`, and the previews with
+`Content-Type: image/png` (Stage 14). No administrator or `just deploy-access` is needed.
+
 **Python files**
 
-- `lambdas/api/images.py`: `GET /v1/projects/{id}/images/{fileId}/{n}` returns two presigned GET
-  URLs valid for 5 minutes, `{ "svg": …, "preview": … }`, one for the page's SVG and one for its
-  preview (AD-42), after checking the project is in the caller's list and the images exist. One
-  call gives both, because the SPA always needs both.
+- `lambdas/api/images.py`: `GET /v1/projects/{id}/images/{fileId}/{n}` returns 200 with two presigned
+  GET URLs, one for the page's SVG and one for its preview (AD-42):
+  `{ "svg": "…", "preview": "…", "expiresIn": 300 }`. One call gives both, because the SPA always
+  needs both.
+  - **404** if the project isn't in the caller's list; if `fileId` isn't a valid ID; if `n` isn't a
+    page number from 1 to 20, written in ASCII digits with no leading zero; or if either image is
+    missing. The path is checked before a key is built: `keys.image_key` and `keys.preview_key`
+    raise `ValueError` for an invalid ID or page, which would otherwise be a 500.
+  - **Both images must exist.** The processing Lambda saves the SVG, then the preview, so a request
+    while the file is processed can find only the SVG. Each is checked with `HeadObject`, whose error
+    code for a missing key is `404` (not `NoSuchKey`, as `GetObject` gives); any other error is
+    raised.
+  - **The links are signed with `pdfs.presigner()`**, which gives the bucket's regional address,
+    `https://<bucket>.s3.eu-west-2.amazonaws.com/`. boto3's default client gives the global address,
+    which S3 can answer with a redirect (Stage 12).
+  - **They last 300 seconds** (AD-40), and the response has `Cache-Control: no-store`, so a browser
+    never reuses a response whose links have expired.
+- `lambdas/api/handler.py`: includes the new router.
 
-**AWS resources:** Lambda route added; no new resources or permissions. The API Lambda's role already has
-`s3:GetObject` on `users/*` (Stage 3), which the presigned URL uses.
+**AWS resources:** none new, and no new permissions. The API's `$default` route already sends every
+path to the Lambda, so only its code changes.
+
+In this order:
+
+1. `images.py`, the router in `handler.py` and the unit tests; `just check`; commit and push.
+2. `just deploy dev`.
+3. `tests/integration/test_image_download.py` with the rest of `just integration dev`.
+4. The manual / sanity check below, with the console snippet `tmp/upload-check.js` in
+   `take-off-backend` (not committed), extended as described there.
+5. Delete the "Upload check" project the check made.
 
 **Automated tests**
 
-- Unit: ownership check; missing image gives 404; URL expiry is 300 seconds.
+- Unit:
+  - The response has `svg`, `preview` and `expiresIn` 300, and `Cache-Control: no-store`; each URL is
+    for the right key, at `https://<bucket>.s3.eu-west-2.amazonaws.com/`, with `X-Amz-Expires=300`.
+  - An unknown project, or one belonging to someone else, gives 404.
+  - An invalid `fileId`, and the pages `0`, `21`, `01`, `-1`, `abc` and a digit outside ASCII, give 404.
+  - 404 for a page with no images, with only its SVG, and with only its preview. An S3 error other
+    than a missing key is not a 404.
 - Integration (`tests/integration/test_image_download.py`):
   - After processing the 4-page fixture, each page's `svg` URL downloads a valid SVG, served with
     `Content-Encoding: gzip` and `Content-Type: image/svg+xml`, and its `preview` URL a PNG,
     served with `Content-Type: image/png`.
+  - Page 5 of that file gives 404.
   - The second test user gets 404 for the first user's images.
   - A direct, unsigned S3 request for the image is denied.
-  - A URL used after expiry is refused (test with a short expiry setting in dev).
+  - **S3 refuses an expired link.** As in Stage 12, the test doesn't wait 5 minutes for the API's
+    link: it makes its own as `takeoff-devops` (`s3:GetObject` on the data buckets, Stage 3), with the
+    same function as the API but lasting 5 seconds, waits 10 seconds, and checks the download is
+    refused. The unit test checks that the API's links last 300 seconds.
 
 **Manual / sanity checks**
 
-- In the browser on `localhost`, fetch an image URL from the SPA to confirm CORS for GET, and that
-  the browser unzips the gzipped SVG: the response body is the SVG's text, and it shows when drawn
-  as an image.
+- **CORS for the download, and unzipping, in a real browser** (`requests`, in the integration tests,
+  ignores CORS). The SPA doesn't ask for images until Stage 17, so this uses
+  `take-off-backend/tmp/upload-check.js`, which already uploads a PDF and waits until it is `ready`.
+  Extend it to then ask for page 1's links, download both with `fetch`, log each one's status and
+  type and the start of the SVG's text, and show both images on the page (from `blob:` URLs). Run the
+  SPA on `localhost:5173` against dev, sign in, paste the file into the browser's console, run
+  `uploadCheck()` and choose `tests/fixtures/pdfs/pages-4.pdf`. There is no CORS error, the SVG's
+  body is its text (the browser has unzipped it), and both images look like the PDF's page.
 
 ---
 
@@ -4485,6 +4532,9 @@ has read and write access to the SPA repository.
   shows its reason (the file's `error`: too many pages, not a valid PDF, or processing failed) and the
   file is kept in the project, so the user can delete it (*Deleting a file*) or the project. Polling stops after 3 minutes with a message, and starts again when the
   project is opened.
+- **How many pages.** Once a PDF is `ready`, its `images` list in the same response holds every page
+  number, so its length is the page count. Until then the list can be incomplete, so the SPA doesn't
+  use it (`data-design.md`, *Finding a project's files*).
 - **Deleting a file.** The project shows its files, each with its name and status, and the user can
   delete one (`DELETE /v1/projects/{id}/pdfs/{fileId}`), after confirming, for example one that
   failed. Its cached images and its draft are removed from the browser too. Deleting the file that is
@@ -4498,6 +4548,20 @@ has read and write access to the SPA repository.
   This is the page's crop box, as pdf.js uses: `pdftocairo -svg` sizes the SVG from the crop box, and
   Stage 13 checked that the sizes match, including pages with `/Rotate` and pages whose box doesn't
   start at 0,0.
+- **Staying within the API's limit** (AD-24: 2 requests per second and 10 burst, shared by everyone
+  using the environment). Each page not in the cache takes one API request for its links (Stage 16),
+  so asking for a new 20-page drawing's pages all at once would be refused with 429. The downloads
+  themselves go straight to S3 and don't count.
+  - A page's links are asked for only when the page is needed: when it is opened, or when an export
+    reaches it. Opening a drawing doesn't fetch every page.
+  - At most **2** link requests are under way at once, through one queue; the page the user is looking
+    at goes first. Two requests for the same page share one.
+  - A 429 is retried by the API client, as for every call (`src/lib/auth/api.ts`: 3 retries, after
+    0.5, 1 and 2 seconds, or as `Retry-After` says). That alone isn't enough: 20 requests sent
+    together would also retry together, and some would still fail after the last retry. With 2 at a
+    time, the retries last longer than the wait for the next allowed request.
+  - If a page's request still fails, the page shows an error with *Try again*, and other pages are
+    unaffected. An export that can't get a page stops with an error, and saves no incomplete PDF.
 - **Zoom** works as now: it only scales the canvas with CSS, and nothing is drawn again. The canvas
   now holds a real 288 DPI drawing instead of a stretched 144 DPI one, so the page is sharp up to
   zoom 4 divided by the screen's device pixel ratio (zoom 2 on a 2× screen), twice today's range.
@@ -4547,7 +4611,8 @@ waits for Stage 24.
 **SPA changes** (in the SPA repository)
 
 - A projects module (`src/lib/projects/`): the API calls above, the upload, and polling for status.
-- The image cache module, through the storage module.
+- The image cache module, through the storage module, with the queue for link requests (*Staying
+  within the API's limit*).
 - `src/routes/+page.svelte` and its components: upload through the project, the waiting and failure
   states, the project list, and pages shown from their preview, then their SVG drawn once at 288 DPI
   (*Showing a page*, above); `src/lib/pdf/render.ts` replaced by drawing SVGs; regions cut from the
@@ -4619,6 +4684,11 @@ In this order:
     is not kept; zoom only changes the canvas's CSS size and draws nothing;
   - the image cache: a cached page makes no request; keys hold the signed-in `sub`; another `sub`'s
     entries are never read; deleting a project removes its entries;
+  - link requests: with 20 uncached pages asked for at once, never more than 2 are under way, the page
+    being viewed goes first, and the same page asked for twice makes one request; with the API stubbed
+    to allow 10 and then 2 a second, answering 429 to the rest, all 20 pages arrive; opening a drawing
+    asks only for the page shown; a page still refused after the retries shows an error, and *Try
+    again* loads it; an export that can't get a page saves nothing;
   - legend OCR gets a 288 DPI image of the selected region, including on a page with `/Rotate`;
   - drafts hold no PDF bytes, and old drafts are deleted at start-up;
   - export draws each page from its SVG, with its marks, and gives one PDF page per drawing page;
@@ -4643,6 +4713,10 @@ In this order:
 - Upload the 4-page and 20-page fixtures from `tests/fixtures/pdfs/`: each shows "preparing", then its
   pages, within 2 minutes. The 21-page fixture and a non-PDF are refused with the reason; the 20 MB
   limit is checked before upload.
+- Export a 20-page drawing none of whose pages is in the browser's cache: every page is in the PDF.
+  If the network panel shows any 429, check that it was retried: the browser must be able to read
+  API Gateway's 429 (it needs the CORS headers), or the API client sees a lost connection, which it
+  doesn't retry.
 - Mark up a drawing, reload: the markup is in the same places. The network panel shows no image
   downloads on the reload (the cache is used).
 - Open `2403-12-C…` and a typical sample sheet, and zoom to 4 on a high-DPI screen and on a normal
