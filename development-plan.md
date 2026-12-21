@@ -4207,7 +4207,8 @@ In this order:
 
 ## Stage 15: Processing failure handling
 
-**Status: not started.**
+**Status: complete** (2026-12-21). Deployed to dev (`take-off-backend` commits `2031d72` and
+`f9aeadc`); `just integration dev` and the manual / sanity check pass.
 
 **Goal:** a PDF never stays in `processing`: if making its images crashes or times out, its status
 becomes `failed` (AD-10).

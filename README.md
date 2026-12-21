@@ -26,12 +26,12 @@ requirements, architecture decisions and designs for everything Take-off needs i
 
 ## Status
 
-As of 2026-12-19, Stages 0 to 14 of the [development plan](development-plan.md) are complete, and
+As of 2026-12-21, Stages 0 to 15 of the [development plan](development-plan.md) are complete, and
 all but Stage 13 are deployed to the **dev** environment: the API skeleton, site hosting, the data
 bucket, sign-in with email accounts, API authentication and authorisation, a pipeline that deploys
 the real SPA to dev, sign-in and API calls in the SPA, projects in the API, each user's saved work
-kept apart in the browser, saving a project's data files through the API, uploading PDFs, and making
-each page's images on the server.
+kept apart in the browser, saving a project's data files through the API, uploading PDFs, making
+each page's images on the server, and marking a PDF as failed if making its images crashes.
 
 - **Deferred:** Google and Facebook sign-in (Stages 4.1 and 4.2), to be done by Stage 22.
 - **Done:** Stage 8.1, a spike that confirmed CloudFront's signed cookies behave as AD-39 assumes;
@@ -44,11 +44,13 @@ each page's images on the server.
   the data bucket through short-lived links; Stage 13 (2026-12-14), a local spike that chose
   Poppler's `pdftocairo` to render pages to SVG (AD-41) and how the SPA shows them (AD-42);
   Stage 14 (2026-12-19), which turns each uploaded PDF of up to 20 pages into an SVG and a PNG
-  preview a page, in the background, with its progress in a status file; and Stage 14.1
+  preview a page, in the background, with its progress in a status file; Stage 14.1
   (2026-12-20), which renders 2 pages at once at 3,008 MB, so that 20 of the slowest real drawings
-  are ready in about 52 seconds of run time instead of about 90–95, inside the 80 allowed. It is to
-  move to 3 pages at once at 6 GB when the account's Lambda memory quota is raised.
-- **Next:** Stage 15.
+  are ready in about 52 seconds of run time instead of about 90–95, inside the 80 allowed (it is to
+  move to 3 pages at once at 6 GB when the account's Lambda memory quota is raised); and Stage 15
+  (2026-12-21), which marks a PDF `failed` if the run making its images crashes or times out, so
+  that it never stays in `processing`.
+- **Next:** Stage 16.
 - **test and prod** are set up in Stage 22.
 
 Each stage in the plan shows its own status. Questions that are still open are listed in
