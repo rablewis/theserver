@@ -3050,8 +3050,9 @@ raster images if the browser draws large SVGs too slowly. Nothing is deployed. T
 first measurements are in [`.reports/pdf-rendering-options.md`](.reports/pdf-rendering-options.md).
 
 **What the images are for.** The SVGs are only for display. Everything else is taken from the PDF,
-which stays on the server: legend reading (Stage 18), exporting the marked-up PDF and reading
-specifications (Stage 17), and symbol detection when it is added.
+which stays on the server: legend reading (Stage 18), reading specifications (Stage
+17.1), and symbol detection when it is added. (The marked-up PDF is exported from the images, Stage
+17.)
 
 **Before this stage:** Stage 12 is complete, so the test PDFs can be made (`just make-test-pdfs`).
 Also needed (all in place as of 2026-12-13):
@@ -3738,8 +3739,8 @@ the event's** (`head_object` on the key without a version gives 404, a delete ma
 - A page saved between the delete and the run's next check or write is deleted then, so nothing is
   left behind, unless the run is stopped by its timeout in between: Stage 15 writes no status for a
   deleted file, and the page is left (Stage 21 can report such images, which have no status file).
-- Stage 17's file delete removes the PDF first, then the status file, then the images (listing
-  `images/{fileId}/`), so a run that saves a page after the images are listed always finds the
+- Stage 17's file delete removes the PDF first, then the status file, then the images (those
+  `project.json` lists), so a run that saves a page after that list is read always finds the
   status file gone afterwards. A project delete removes all of them at once, which the checks above
   also cover.
 
@@ -4492,24 +4493,27 @@ In this order:
 
 **Status: not started.**
 
-**Goal:** the SPA uploads every PDF to the server and shows the images the server made from it,
-or, for a specification, the text the server read from it. No PDF is opened or kept in the browser
-(DA-4, DA-7, DA-8). Downloaded images are kept in the browser, so each is downloaded only once
-(AD-13).
+**Goal:** the SPA uploads every drawing PDF to the server and shows the images the server made from
+it. No drawing PDF is opened or kept in the browser (DA-4, DA-7, DA-8). Downloaded images are kept
+in the browser, so each is downloaded only once (AD-13).
+
+**Specifications are Stage 17.1.** Until then `/specification` works as now: it opens a file chosen on
+the user's computer and reads its text with pdf.js, in the browser. That is the only exception to
+this goal, and the only use of pdf.js left after this stage.
 
 **Before this stage:** Stages 10 to 16 are complete: the SPA's browser storage is kept per user, and
 the API can create projects, take PDF uploads, make their images and hand out download links. Claude
 has read and write access to the SPA repository.
 
-**What the SPA does with PDFs now** (at `main` commit `a921047`; check it again in step 1):
+**What the SPA does with PDFs now** (at `main` commit `ecf7177`; check it again in step 1):
 
 | Use | How | Code |
 | --- | --- | --- |
 | Show a drawing | pdf.js draws each page onto a canvas of 4 pixels per PDF point (288 DPI), where markup coordinates are stored: a 36 DPI preview, then a 144 DPI final pass stretched onto that canvas. Zoom (0.5× to 4×) scales the canvas with CSS and draws nothing again | `src/lib/pdf/render.ts`, `src/routes/+page.svelte`, `src/lib/zoom.ts` |
 | Read a legend | pdf.js renders the selected region at 288 DPI for Tesseract.js | `renderRegionForOcr`, `src/lib/legend/ocr.ts` |
-| Export the marked-up PDF | pdf.js renders each page with its count marks and annotations onto a canvas (at scale 2, 144 DPI), which is saved as a JPEG; pdf-lib puts the JPEGs into a new PDF, one page each. The export is a picture of each page, not the original PDF with markup on top | `src/lib/pdf/exportPdf.ts` |
+| Export the marked-up PDF | pdf.js renders each page with its count marks and annotations onto a canvas of 4 pixels per point (288 DPI, the markup's coordinates), which is saved as a JPEG; pdf-lib puts the JPEGs into a new PDF, one page each. The export is a picture of each page, not the original PDF with markup on top. `/table` and `/annotation` export too, from the PDF in the saved draft (`downloadPdfFromStorage`) | `src/lib/pdf/exportPdf.ts` |
 | Keep the drawing | The draft in IndexedDB holds the PDF's bytes, under an ID made from the file's name, size and date | `src/lib/persist.ts` |
-| Read a specification | pdf.js extracts each page's text (no page is drawn) | `src/lib/pdf/extract-text.ts`, `/specification` |
+| Read a specification | Not changed by this stage (Stage 17.1) | `src/lib/pdf/extract-text.ts`, `/specification` |
 
 **What changes for users**
 
@@ -4526,6 +4530,19 @@ has read and write access to the SPA repository.
   simple list lets the user open or delete one of their projects (`GET /v1/projects`,
   `DELETE /v1/projects/{id}`); renaming uses `PATCH`. The last project opened is remembered per user,
   through the storage module (Stage 10).
+  - The API allows 100 characters in a project's name and 150 in a file's, so the SPA shortens longer
+    names before sending them (a file's keeps its `.pdf`).
+  - If the upload fails after the project is created, the SPA says so and deletes the project, so no
+    empty project is left in the list.
+- **The project's name replaces the job name** (decided 2026-12-22). The SPA's own job name, kept in
+  the draft, is removed. The name shown in the workspace is the project's, and changing it there
+  renames the project (`PATCH`). A blank name still goes back to the PDF's file name without its
+  extension. If the rename fails, the old name stays and an error is shown. Everything that used the
+  job name uses the project's name: `/table`, the CSV file names and the draft email.
+- **Clear Draft** (decided 2026-12-22) deletes the open project's markup (its draft and the
+  `takeoff_state_v2` copy) and its Quote (`takeoff_table_v1`) from the browser, and closes the file.
+  Today it leaves the Quote. The project, its name, its PDF and its images stay, so opening it again
+  shows the drawing with no markup and an empty Quote. As now, it doesn't ask first.
 - **Upload.** The SPA asks the API for a presigned POST and sends the file straight to S3, as Stage
   12 built. It checks the size first, so a file over 20 MB is refused before it is sent.
 - **Waiting for the images.** The SPA polls `GET /v1/projects/{id}` (every 2 seconds, then less often)
@@ -4546,7 +4563,9 @@ has read and write access to the SPA repository.
   the preview, and released; only the canvas is kept, as now. Markup keeps its coordinate space: 4 canvas pixels per
   PDF point, so markup coordinates don't change and existing tools keep working. The SVG's own size
   (in points) gives the page size, which replaces the size read from the PDF (page size detection).
-  This is the page's crop box, as pdf.js uses: `pdftocairo -svg` sizes the SVG from the crop box, and
+  Until the SVG arrives, the canvas takes its size from the preview (8 canvas pixels to each of its
+  pixels), which is within a point of the real size; it takes the SVG's exact size when that is drawn.
+  The SVG's size is the page's crop box, as pdf.js uses: `pdftocairo -svg` sizes the SVG from the crop box, and
   Stage 13 checked that the sizes match, including pages with `/Rotate` and pages whose box doesn't
   start at 0,0.
 - **Staying within the API's limit** (AD-24: 2 requests per second and 10 burst, shared by everyone
@@ -4569,7 +4588,9 @@ has read and write access to the SPA repository.
   Stage 13 rejected redrawing the SVG at each zoom, which was too slow on complex sheets.
 - **Cutting a region** (a legend's names column, a symbol): the region is copied from the page's
   288 DPI canvas, which now holds the SVG drawn at that resolution, instead of being rendered by
-  `renderRegionForOcr` from the PDF.
+  `renderRegionForOcr` from the PDF. A region is cut only once the SVG has been drawn: a legend scan
+  started while the page still shows its preview waits for it, and the regions are copied before the
+  user can move to another page.
 - **The image cache** (AD-13). Downloaded SVGs and previews are kept in the browser, keyed by
   `{sub}/{projectId}/{fileId}/{n}`, through the storage module, and read only for the signed-in
   user's `sub`. They are kept across sign-out (Stage 8.3 already keeps this cache), removed when the
@@ -4579,34 +4600,48 @@ has read and write access to the SPA repository.
   Stage 13 found that mode 6 reads the same.
 - **Drafts.** A draft is keyed by project and file ID instead of the file's name, size and date, and
   no longer holds the PDF's bytes. Its markup is still kept only in the browser.
+- **The other saved state.** Three `localStorage` entries hold one copy per user, for whichever
+  drawing is open, so with several projects one project's work could be shown in another (the
+  workspace lays `takeoff_state_v2` over the draft it loads). They change with the drafts:
+  - `takeoff_state_v2` (the open project's markup, also read by `/table` and `/annotation`) stays a
+    single copy, labelled with its project's ID. It is used only if that is the open project, and is
+    otherwise ignored. Each project's lasting copy is its draft in IndexedDB: the open project's draft
+    is saved before another project is opened, whose markup then replaces the copy. One copy per
+    project would fill `localStorage` (about 5 MB for the site), because the markup holds each legend
+    symbol as a PNG;
+  - `takeoff_table_v1` (the Quote) is kept per project, as Stage 20 expects;
+  - `takeoff_current_doc` holds the open project and file.
+
+  Deleting a file or project removes its entries, and the `takeoff_state_v2` copy if it is that
+  project's. Price lists, price memory and item types stay per
+  user.
 - **Old drafts.** Drafts saved before this stage hold a PDF and no project, and can't be opened from
-  the server. They are deleted at start-up, as Stage 10 did with the old storage names. Only dev
-  testers have used the SPA, and they are told before the deploy, so they can export anything they want
-  to keep first.
+  the server. They are deleted, with the old `takeoff_state_v2`, `takeoff_table_v1` and
+  `takeoff_current_doc`, when their user next signs in. They are under that user's own names
+  (`takeoff.<sub>.…`), so Stage 10's clean-up, which knows only the names without a `sub`, doesn't
+  find them: the `takeoff_db` database goes up a version, and the upgrade empties it. Only dev testers
+  have used the SPA, and they are told before the deploy, so they can export anything they want to
+  keep first.
 - **Exporting the marked-up PDF** works as now, with each page drawn from its image instead of by
-  pdf.js: the page and its count marks and annotations onto a canvas at 144 DPI, saved as a JPEG, and
-  the JPEGs put into a new PDF with pdf-lib. The export never needed the original PDF's contents, so
+  pdf.js: the page and its count marks and annotations onto a canvas of 4 pixels per point (288 DPI),
+  saved as a JPEG, and the JPEGs put into a new PDF with pdf-lib. The scale must stay at 4, because the
+  marks are drawn in the markup's coordinates. `/table` and `/annotation` export the open project's
+  file the same way, through the image cache. The export never needed the original PDF's contents, so
   it needs no server change. (An export that keeps the original PDF's vectors, with the markup laid
   on top on the server, would be better than today's; it isn't needed for this stage.)
-- **Specifications** are uploaded and read on the server too. A specification is uploaded to the
-  project as Stage 12 built, marked as a specification, and the processing Lambda extracts its text
-  page by page (`pdftotext`, Poppler) instead of making images. The SPA's specification page shows
-  that text, as it shows the text pdf.js extracts now.
-- **pdf.js and pdf-lib.** pdf.js is no longer used and is removed. pdf-lib stays, for the export.
+- **pdf.js and pdf-lib.** After this stage only the specification page uses pdf.js; Stage 17.1
+  removes it. pdf-lib stays, for the export.
 
-**Decision for step 1** (record it in this stage before writing code):
+**Decisions for step 1** (record them in this stage before writing code):
 
-- **Specifications:** how a specification is marked (a field in the upload request, saved in the
-  project's details); how the text is stored (`text/{fileId}.json`, one string per page, read through
-  a link like images); whether a specification may have more than DA-6's 20 pages (specifications are
-  often longer, and extracting text is much quicker than making images); and whether this stage is
-  too large with it. If it is, the specification
-  reader moves to the server in a stage of its own before Stage 20, and until then keeps working on a
-  file opened in the browser: the only exception to the goal, recorded here.
+- **Persistent storage** (left to this stage by Stage 13): whether to call
+  `navigator.storage.persist()`. Recommended: no. Images can be downloaded again, and the markup is
+  at no more risk than today until Stage 20 saves it on the server.
+- **A deleted file's state** in `project.json` (*Python files*, below).
 
 **What this doesn't do.** The markup (legend, marks, measurements, areas, annotations and the Quote)
 is still kept only in the browser: Stage 20 saves it to the server as the project's JSON data files
-(Stage 11's API). Legend scanning still runs in the browser until Stage 18. Working offline still
+(Stage 11's API). Specifications are still read in the browser until Stage 17.1. Legend scanning still runs in the browser until Stage 18. Working offline still
 waits for Stage 24.
 
 **SPA changes** (in the SPA repository)
@@ -4619,54 +4654,56 @@ waits for Stage 24.
   (*Showing a page*, above); `src/lib/pdf/render.ts` replaced by drawing SVGs; regions cut from the
   page's canvas instead of `renderRegionForOcr`.
 - `src/lib/persist.ts` and `src/lib/session/takeoff-session.ts`: drafts keyed by project and file,
-  without PDF bytes; old drafts deleted at start-up.
-- `src/lib/pdf/exportPdf.ts`: each page drawn from its SVG instead of by pdf.js.
-- `/specification` and `src/lib/pdf/extract-text.ts`: the specification uploaded to the project, and
-  its text read from the server (unless step 1 moves this to a stage of its own).
-- `package.json`: `pdfjs-dist` removed.
-- `docs/requirements.md` (Loading a PDF, Page Size Detection, Saving) and `CLAUDE.md` (Rendering
-  Pipeline, Persistence).
+  without PDF bytes; old drafts deleted when their user signs in.
+- `takeoff_state_v2` labelled with its project, `takeoff_table_v1` kept per project, and
+  `takeoff_current_doc` holding the open project and file (*The other saved state*): the workspace, `/table`, `/annotation` and `src/lib/session/shared-drawing-selection.ts`.
+- `src/lib/pdf/exportPdf.ts`: each page drawn from its SVG instead of by pdf.js, and
+  `downloadPdfFromStorage` using the open project's file instead of the draft's PDF.
+- `docs/requirements.md` (Loading a PDF, Job Name, Page Size Detection, Saving, *Clear Draft*),
+  `docs/validation-rules.md` (Loading a PDF, Job Name, and *Save PDF*'s alerts), `README.md` and
+  `CLAUDE.md` (Rendering Pipeline, Persistence, PDF Export).
 
 **Python files** (in `take-off-backend`), for deleting a file:
 
 - `lambdas/api/pdfs.py`: `DELETE /v1/projects/{id}/pdfs/{fileId}`. A project not in the caller's own
   list, or a file it doesn't list (no PDF and no status file, as `details()` lists them), gives 404;
   an invalid `fileId` gives 404. Otherwise it deletes, in this order, `pdf/{fileId}.pdf`, then
-  `images/{fileId}/status.json`, then every object listed under `images/{fileId}/` (and, for a
-  specification, its `text/{fileId}.json`), and returns 204. The order matters to a processing run
-  still working on the file (Stage 14, *A file or project deleted*). Earlier versions are removed
-  later by the bucket's lifecycle rule, as for a project.
-  It uses the project's `project.json` (AD-43): it deletes only the files `project.json` lists
-  for that file id, and removes their entries once they are deleted. Step 1 decides whether a file
-  needs a `deleted` state of its own in `project.json`, so that a writer (the processing Lambda, the
-  failure handler) can tell a deleted file from a deleted project, and records it in
-  `data-design.md`.
+  `images/{fileId}/status.json`, then the file's page images, and returns 204. The order matters to
+  a processing run still working on the file (Stage 14, *A file or project deleted*). Earlier versions
+  are removed later by the bucket's lifecycle rule, as for a project.
+  - **Which files:** those the project's `project.json` lists for that file ID (AD-43), not a listing
+    of the folder. Their `ready` entries are removed once they are deleted. S3 reports a refused
+    delete inside a successful reply, so the reply's `Errors` are checked: an entry is removed only if
+    its file was deleted.
+  - **`pending` entries** belong to a run that is still writing: it finds the status file gone, and
+    deletes its images and their entries itself (Stage 14).
+  - **A `deleted` state for a file.** Step 1 decides whether a file needs one in `project.json`, so
+    that a writer (the processing Lambda, the failure handler) can tell a deleted file from a deleted
+    project, and records it in `data-design.md`. It must cover an upload link used again in its 5
+    minutes after the file is deleted: today the run would process that PDF, but its entry is gone, so
+    a later project delete would leave the PDF behind.
+  - `ProjectBusy` and `ConflictingUpdate` give 503, and `ProjectDeleted` 404, as for uploads.
+- `lambdas/failure_handler/handler.py`: a run that crashes after its file was deleted. Now, with no
+  status file and no PDF, the handler changes nothing, so the run's images and `pending` entries stay
+  for good, and the entries stop a later project delete from finishing. Instead it takes the file's
+  entries over (`ProjectFile.take_over`), deletes its images and removes their entries, and writes no
+  status. Its role already allows this.
 - `lambdas/api/project_store.py`: `delete_file(sub, project_id, file_id)`, doing the deletes above.
 - `scripts/ops/user_projects.py` needs no change.
 
-**Python files** (in `take-off-backend`), for specifications (unless step 1 moves them to a stage of
-their own):
-
-- `lambdas/api/pdfs.py`: the upload request can mark the file as a specification, saved with the
-  file in the project's details.
-- `lambdas/processing/handler.py`: for a specification, extracts each page's text with `pdftotext`
-  into `text/{fileId}.json` instead of making images, then writes `ready`. The text file is added to
-  `project.json` as `pending` before it is written and set to `ready` after, as the images are.
-- `lambdas/api/`: a route giving a short-lived download link to that text, as Stage 16 does for
-  images.
-
-**AWS resources:** none new. The delete route uses the API Lambda's existing S3 access on
-`users/*` (Stage 3), as the project delete does. The processing Lambda's role also writes `text/`; the data bucket's CORS
-already allows the site's origin for uploads and downloads (Stages 12 and 16).
+**AWS resources:** none new, and no new permissions. The delete route uses the API Lambda's existing
+S3 access on `users/*` (Stage 3), as the project delete does. The data bucket's CORS already allows
+the site's origin for uploads and downloads (Stages 12 and 16).
 
 In this order:
 
-1. Check the table of PDF uses against the SPA's `main`. Settle the decision and write it in this
+1. Check the table of PDF uses against the SPA's `main`. Settle the decisions and write them in this
    stage.
-2. `take-off-backend`: the file delete, and for specifications the changes above, with their tests; `just check`; commit
-   and push; `just deploy dev`.
+2. `take-off-backend`: the file delete and the failure handler's change, with their tests;
+   `just check`; commit and push; `just deploy dev`. Update `architecture/data-design.md` in
+   `theserver` (deleting a file).
 3. In the SPA repository, on a branch: the changes above and their tests. Tell the dev testers that
-   drafts saved before this change will be deleted. Open a pull request, which runs `check`, and merge
+   drafts and Quotes saved before this change will be deleted. Open a pull request, which runs `check`, and merge
    it when it passes. The push to `main` deploys the SPA to dev.
 4. `just integration dev`, then the manual / sanity checks below.
 
@@ -4690,24 +4727,35 @@ In this order:
     to allow 10 and then 2 a second, answering 429 to the rest, all 20 pages arrive; opening a drawing
     asks only for the page shown; a page still refused after the retries shows an error, and *Try
     again* loads it; an export that can't get a page saves nothing;
-  - legend OCR gets a 288 DPI image of the selected region, including on a page with `/Rotate`;
-  - drafts hold no PDF bytes, and old drafts are deleted at start-up;
-  - export draws each page from its SVG, with its marks, and gives one PDF page per drawing page;
-  - no code imports `pdfjs-dist`, and `package.json` doesn't list it;
-  - the specification page shows the text the server returns.
+  - legend OCR gets a 288 DPI image of the selected region, including on a page with `/Rotate`; a scan
+    started while only the preview is shown waits for the SVG;
+  - with two projects, each shows only its own markup and Quote, in the workspace, `/table` and
+    `/annotation`; deleting one leaves the other's; there is only ever one `takeoff_state_v2`, and one
+    labelled with another project is ignored; a change made just before switching project is still
+    there on switching back;
+  - changing the name in the workspace renames the project, and `/table` and the exports use the new
+    name; a blank name becomes the PDF's file name; a failed rename keeps the old one; drafts hold no
+    job name;
+  - *Clear Draft* deletes the open project's draft, `takeoff_state_v2` copy and Quote, and closes the
+    file, but calls no delete route and leaves the cached images and other projects' work;
+  - a name too long for the API is shortened; an upload that fails deletes the project it created;
+  - drafts hold no PDF bytes; old drafts and the old `localStorage` entries are deleted when their
+    user signs in, and other users' are left alone;
+  - export draws each page from its SVG at 4 pixels per point, with its marks in the right places, and
+    gives one PDF page per drawing page, from the workspace, `/table` and `/annotation`;
+  - only the specification reader imports `pdfjs-dist`.
 - Unit (`take-off-backend`), the file delete: 204, and the PDF, the status file and every image are
   gone, in that order; a file with only a status file (failed) is deleted; another user's project, an
   unknown file and an invalid `fileId` give 404; other files in the project are untouched. The
-  deleted files' entries are gone from `project.json`, and the other files' are unchanged.
-- Unit (`take-off-backend`): a specification's upload is marked as one; the processing Lambda writes
-  its text, one string per page, and no images.
+  deleted files' entries are gone from `project.json`, and the other files' are unchanged. A file S3
+  refuses to delete keeps its entry.
+- Unit (`take-off-backend`), the failure handler: for a run that crashed after its file was deleted,
+  no images or entries of that file are left, no status is written, and a project delete then finishes.
 - Integration (`take-off-backend`, `tests/integration/test_pdf_delete.py`): upload the 4-page fixture,
   wait for `ready`, and delete it: it is no longer in `GET /v1/projects/{id}`, and nothing is left
   under its `pdf/` and `images/` keys; the 21-page fixture, once `failed`, can be deleted the same way;
   the second test user gets 404 deleting the first user's file; deleting while it is `processing`
   leaves nothing behind 2 minutes later.
-- Integration (`take-off-backend`): upload a specification fixture; its status reaches `ready` and
-  its text link returns each page's text; the second test user gets 404 for it.
 
 **Manual / sanity checks**
 
@@ -4728,11 +4776,136 @@ In this order:
   stay.
 - Read a legend from an uploaded drawing: the labels are as good as before.
 - Export the marked-up PDF, and open it: the pages and marks look as they did before this stage.
-- Open a specification: its text is as before, and the browser's network panel shows no PDF
-  downloaded.
+- Open two projects in turn, each with markup and a Quote: each shows its own. Export from the
+  workspace, `/table` and `/annotation`.
+- Rename a project in the workspace: the new name is in the project list, on `/table` and in the CSV
+  file's name, and is still there after a reload.
+- *Clear Draft* on a project with markup and a Quote, then open it again: the drawing is there, with no
+  markup and an empty Quote.
+- The specification page still opens and reads a PDF from the computer, as before.
 - Sign in as another user in the same browser: they don't see the first user's projects or images.
 - The SPA's existing features still work for a signed-in user (the list in Stage 7's checks, apart
   from working offline, which waits for Stage 24).
+
+---
+
+## Stage 17.1: Read specifications on server
+
+**Status: not started.**
+
+**Goal:** specification PDFs are uploaded to the project and their text is read on the server, so no
+PDF is opened in the browser at all, and pdf.js is removed from the SPA.
+
+**Before this stage:** Stage 17 is complete: the SPA has projects, uploads and polling, and the API can
+delete a file. Claude has read and write access to the SPA repository.
+
+**How it works now** (SPA `main` at `ecf7177`; check it again in step 1): `/specification` opens a PDF
+from the user's computer, pdf.js extracts each page's text (`src/lib/pdf/extract-text.ts`), and the
+page shows it for searching and highlighting. The text of a page is one line, its pieces joined with
+spaces. Nothing is saved: a reload empties the page. There is no page limit.
+
+**How it works after this stage**
+
+- **Upload.** A specification is uploaded to the open project as a drawing is (Stage 12), marked as a
+  specification. The SPA polls for its status, as for a drawing (Stage 17).
+- **Reading the text.** The processing Lambda extracts the text with Poppler's `pdftotext` instead of
+  making images, and saves it as `text/{fileId}.json`: a JSON list with one string per page. Line breaks
+  and repeated spaces become single spaces, as in the text pdf.js gives now, so a search still finds
+  words that were on two lines.
+- **Showing it.** The SPA gets a short-lived link to the text from the API and downloads it. The page
+  lists the project's specifications, so one can be opened again without another upload. A
+  specification with no text (a scan) shows the same message as now. Search, highlights and zoom are
+  unchanged, and highlights are still not saved.
+- **Drawings and specifications are kept apart:** a specification is never offered as a drawing in the
+  workspace, nor a drawing on the specification page.
+
+**Decisions for step 1** (record them in this stage before writing code):
+
+- **How a specification is marked.** Recommended: `kind` in the upload request, `drawing` (the default)
+  or `specification`, kept as the PDF's metadata (`x-amz-meta-kind`), which the presigned POST fixes as
+  it does the file name. The processing Lambda reads it with the PDF, and copies it into
+  `status.json`, so a failed file whose PDF was deleted keeps its kind. `GET /v1/projects/{id}` returns
+  it for each file. A PDF without it is a drawing.
+- **The page limit.** DA-6 allows 20 pages, but specifications are often longer, and extracting text is
+  much quicker than making images. Recommended: a higher limit for specifications, set from the time
+  measured on a long one; update DA-6 with it. The 20 MB limit stays.
+- **No project open.** Recommended: the specification page asks the user to open a project, or creates
+  one named after the file, as *Upload PDF* does.
+
+**Python files** (in `take-off-backend`)
+
+- `lambdas/common/keys.py`: `text_key(sub, project_id, file_id)`.
+- `lambdas/api/pdfs.py`: `kind` in the upload request (400 for any other value) and in the presigned
+  POST's fields and conditions.
+- `lambdas/api/project_store.py`: each file's `kind` in the project's details. The file delete (Stage
+  17) also deletes `text/{fileId}.json`, after the status file.
+- `lambdas/api/texts.py`: `GET /v1/projects/{id}/text/{fileId}` returns a 5-minute link to the text, as
+  `images.py` does for images (Stage 16), with `Cache-Control: no-store`. 404 for another user's
+  project, an invalid `fileId`, or no text file.
+- `lambdas/processing/render.py`: `extract_text(pdf, timeout)`, which runs `pdftotext` and returns one
+  string per page. `lambdas/processing/handler.py`: for a specification, checks its page limit, extracts
+  and saves the text, then writes `ready` with the page count. The text file is added to `project.json`
+  as `pending` before it is written and set to `ready` after, as the images are. On `failed`, or if the
+  file was deleted meanwhile, the text and its entry are removed.
+- `lambdas/failure_handler/handler.py`: keeps `kind` in the `failed` status it writes, and takes over
+  and deletes the text file as it does the images. Whether the text exists comes from a listing, as for
+  images.
+- `scripts/dev/make_test_pdfs.py`: a specification fixture, longer than 20 pages, with known text on
+  each page.
+
+**AWS resources:** none new, but two roles change in `stacks/processing.py`, in this environment's
+bucket only:
+
+- the processing Lambda may write and delete `users/*/projects/*/text/*`;
+- the failure handler may delete it.
+
+Both need the delete, because either can finish a project's delete (AD-43). The API Lambda's access to
+`users/*` already covers it.
+
+**SPA changes** (in the SPA repository)
+
+- `/specification`: uploads to the project, shows the waiting and failure states, lists the project's
+  specifications, and shows the text from the server.
+- The projects module (`src/lib/projects/`): `kind`, and the text link.
+- `src/lib/pdf/extract-text.ts`: `extractPdfText` removed; `hasExtractableText` stays.
+- `package.json`: `pdfjs-dist` removed.
+- `docs/requirements.md` and `docs/validation-rules.md` (Specification Page), `README.md` and
+  `CLAUDE.md` (pdf.js no longer used).
+
+In this order:
+
+1. Check *How it works now* against the SPA's `main`. Settle the decisions and write them in this stage.
+2. `take-off-backend`: the changes above with their tests; `just check`; commit and push;
+   `just deploy dev`. Update `architecture/data-design.md` in `theserver` (the `text/` folder, `kind`,
+   the page limit and the new route).
+3. In the SPA repository, on a branch: the changes above and their tests. Open a pull request, which
+   runs `check`, and merge it when it passes. The push to `main` deploys the SPA to dev.
+4. `just integration dev`, then the manual / sanity checks below.
+
+**Automated tests**
+
+- SPA unit tests (Vitest, run by `check`), with the API and S3 stubbed: a specification is uploaded with
+  its kind, and its text shown when `ready`; `failed` shows its reason; a specification with no text
+  shows the message; specifications aren't offered as drawings, nor drawings as specifications; no code
+  imports `pdfjs-dist`, and `package.json` doesn't list it.
+- Unit (`take-off-backend`): the upload's `kind` is in the presigned POST and the project's details, and
+  an unknown one gives 400; the processing Lambda writes a specification's text, one string per page
+  (an empty one for a page with no text), and no images; a drawing still gets images and no text; the
+  page limit of each kind; a crashed run leaves no text or entry; the text route's link and its 404s;
+  deleting a file, or its project, deletes its text.
+- Infra: the two roles have exactly the access above.
+- Integration (`take-off-backend`, `tests/integration/test_specification.py`): upload the specification
+  fixture; it reaches `ready`, and its text link returns each page's text, from the site's origin too;
+  the second test user gets 404; deleting the file leaves nothing under its `pdf/`, `images/` and
+  `text/` keys.
+
+**Manual / sanity checks**
+
+- Open a real specification and compare it with the version before this stage: the words are the same,
+  in much the same order (Poppler and pdf.js can order columns and tables differently), and a search
+  finds the same phrases.
+- The browser's network panel shows no PDF downloaded, and no pdf.js file.
+- Reload, and open the specification again from the project's list, without another upload.
 
 ---
 
@@ -4899,7 +5072,8 @@ run in GitHub Actions on every pull request.
 | 8.2 | A tab without tokens goes to the sign-in page at `/signin`, which signs in with Cognito, comes back to `/signin`, and gets the site's cookies from `POST /v1/site-cookies`. `npm run dev` serves the sign-in page through a Vite plugin |
 | 8.3 | The app renews the cookies while it is open; sign-out deletes them and the service worker; an account without access also loses the service worker |
 | 10 | Every `localStorage` key and IndexedDB database has the user's `sub` in its name, and old names are deleted at start-up |
-| 17 | *Upload PDF* creates a project and uploads the file to S3; the drawing is shown from SVG images that the server makes and the SPA downloads, once the PDF's status is `ready`. Drafts no longer hold the PDF |
+| 17 | *Upload PDF* creates a project and uploads the file to S3; the drawing is shown from SVG images that the server makes and the SPA downloads, once the PDF's status is `ready`. Drafts no longer hold the PDF. Drafts and Quotes are kept per project, and the single `takeoff_state_v2` is labelled with its project |
+| 17.1 | A specification is uploaded to the project, and its text comes from the server. pdf.js is gone |
 | 18 | *Scan legend* sends the legend boxes to the API, which returns each row's name and symbol; Tesseract.js is gone |
 
 So `01-loading.test.ts` checks that the workspace is "reachable without signing in", and every other
@@ -4909,8 +5083,8 @@ and `22` when this stage was written) use names that Stage 10 changed. Every tes
 (`loadPdf`) expects it to be rendered in the browser, which Stage 17 stopped. `14-offline.test.ts`
 expects the app to work offline.
 
-**Before this stage:** Stage 17 is complete. Nothing in AWS changes, and the administrator has
-nothing to do. Claude has read and write access to the SPA repository.
+**Before this stage:** Stages 17, 17.1 and 18 are complete. Nothing in AWS changes, and the
+administrator has nothing to do. Claude has read and write access to the SPA repository.
 
 **How it works**
 
@@ -4933,6 +5107,7 @@ nothing to do. Claude has read and write access to the SPA repository.
     (or `failed` when a test asks); and image download links that serve the fixture's SVGs. Each
     generated test PDF has matching SVGs, one per page with the same size and content, written by
     `global-setup.ts` beside the PDFs, so no test needs the server's renderer;
+  - specifications (Stage 17.1): the text route and its download return fixed text for each test PDF;
   - legend scans (Stage 18): the scan route returns fixed names and symbols for each test PDF's
     legend, so no test needs the server's OCR;
   - a **signed-in** page by default: the fixture signs in once through the sign-in page, as a user

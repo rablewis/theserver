@@ -263,7 +263,7 @@ Streaming the PDF to pdf.js in the browser would change nothing, but the goal ru
      `/Rotate`, so a rotated page's rectangle must be turned back to the unrotated page first;
    - symbol detection (future): on the server, from the PDF;
    - export of the marked-up PDF: **needs no PDF.** Today's `exportPdf.ts` renders each page with its
-     marks to a canvas at 144 DPI, saves it as a JPEG, and puts the JPEGs into a new PDF with pdf-lib.
+     marks to a canvas at 288 DPI, saves it as a JPEG, and puts the JPEGs into a new PDF with pdf-lib.
      Drawing each page from its image instead of with pdf.js gives the same export. (Laying the markup
      over the original PDF on the server, keeping its vectors, would be better than today, but isn't
      needed for equivalence.)
