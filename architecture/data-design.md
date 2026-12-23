@@ -114,6 +114,7 @@ delete removes exactly those files, including any written while it runs.
 {
   "id": "01JC8Z6Q4V7K3M2N9P0R5S1T2V",
   "status": "ready",
+  "pdfs": ["01JD2M7K8Q3R5S9T0V1W2X3Y4Z"],
   "files": [
     {"path": "data/takeoff.json", "status": "ready"},
     {"path": "pdf/01JD2M7K8Q3R5S9T0V1W2X3Y4Z.pdf", "status": "ready"},
@@ -126,7 +127,11 @@ delete removes exactly those files, including any written while it runs.
 - `status` is `ready`, or `deleted` once a delete has started. Each path is relative to the
   project's folder, and each file's `status` is `pending` (being written), `ready` (written) or
   `deleted` (being deleted).
-- It is created, `ready` with no files, when the project is created.
+- `pdfs` lists the project's PDFs by file ID, in the order their uploads arrived. An ID is added in the
+  same write that sets the PDF's entry to `ready`, unless it is there already, and removed in the same
+  write that sets it to `deleted`. A failed PDF's ID stays, though its PDF and entry are removed, so
+  that its reason can be shown. (Added in Stage 17.)
+- It is created, `ready` with no files and an empty `pdfs`, when the project is created.
 - **Before a file is written**, its entry is added as `pending` (or set to `pending` again if it is
   there): by the API Lambda before it saves a data file, and before it gives an upload link for a
   PDF; by the processing Lambda before it writes a status file and before it saves each page's SVG
@@ -150,7 +155,8 @@ delete removes exactly those files, including any written while it runs.
   entry was added); a deleted project with one keeps its `project.json`.
 
 Projects created before `project.json` was added are given one, listing the files already in their
-folders as `ready`, by `just add-project-files <env>` in `take-off-backend` (run once).
+folders as `ready`, by a one-time script. Projects without a `pdfs` list were given one by another,
+run on dev in Stage 17 and since removed from `take-off-backend`. Nothing else adds a missing list.
 
 ## Processing status (`images/{fileId}/status.json`)
 
@@ -235,7 +241,9 @@ simple pages took about 1.3 s longer than one page at a time, still far inside t
 `GET /v1/projects/{id}` checks the project is in the caller's `projects.json`, lists the
 project folder (`ListObjectsV2` on its prefix), reads each `status.json`, and returns the files
 that have a PDF or a status file (a file whose PDF was deleted because it failed has only the
-status file, which gives its name; it has no images). A `failed` file also has its `error`:
+status file, which gives its name; it has no images). They are in the order of `project.json`'s `pdfs`,
+then any whose upload event hasn't been handled yet; with no `pdfs` list the response is 500. The web
+app shows the first PDF only (Stage 17). A `failed` file also has its `error`:
 
 ```json
 {
@@ -362,7 +370,7 @@ Every route needs a valid access token (401 otherwise) and an authorised user (4
 | `PATCH /v1/projects/{id}` | Rename a project. |
 | `DELETE /v1/projects/{id}` | Delete a project and all its files (the files its `project.json` lists). |
 | `POST /v1/projects/{id}/pdfs` | Get a presigned upload for a new PDF. |
-| `DELETE /v1/projects/{id}/pdfs/{fileId}` | Delete one file: its PDF, its images and its status file (Stage 17). |
+| `DELETE /v1/projects/{id}/pdfs/{fileId}` | Delete one file: its PDF, its images and its status file. Not built yet (development plan, *Not covered by this plan*). |
 | `GET /v1/projects/{id}/images/{fileId}/{n}` | Get short-lived download URLs for a page's SVG and its preview. |
 | `GET /v1/projects/{id}/data/{name}` | Read a JSON data file. |
 | `PUT /v1/projects/{id}/data/{name}` | Save a JSON data file (validated on the server, at most 1 MB). |

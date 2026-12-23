@@ -3330,7 +3330,7 @@ say little.
     rest. A site's storage is "best effort" unless it asks for persistent storage
     (`navigator.storage.persist()`), and best-effort storage can be cleared all at once when the
     disk is short of space; the drawings are then downloaded again, which costs time, not data.
-    Stage 17 decides whether to ask.
+    Stage 17.2 decides whether to ask.
   - **Keeping it zipped** would cut the cache to about a sixth: the SVG saved as a gzip file
     without `Content-Encoding`, so the browser keeps it as downloaded, and unzipped by the SPA
     (`DecompressionStream`) each time it is drawn. That costs a little time on every open, and
@@ -3717,8 +3717,8 @@ later upload always wins.** So:
   file is listed with its PDF and `failed`; the user uploads it again. This happens only when a link
   is used twice.
 
-**A file or project deleted while it is processed.** Deleting a project (Stage 9), or a file (Stage
-17), deletes its PDF, its images and its `status.json`. A run working on it must not leave images
+**A file or project deleted while it is processed.** Deleting a project (Stage 9), or one file
+(not built yet: *Not covered by this plan*), deletes its PDF, its images and its `status.json`. A run working on it must not leave images
 behind or bring the file back. The bucket is versioned, so a deleted PDF's version can still be read
 by its `versionId`: what shows the file was deleted is that **the key's current version is no longer
 the event's** (`head_object` on the key without a version gives 404, a delete marker, or another
@@ -3739,7 +3739,7 @@ the event's** (`head_object` on the key without a version gives 404, a delete ma
 - A page saved between the delete and the run's next check or write is deleted then, so nothing is
   left behind, unless the run is stopped by its timeout in between: Stage 15 writes no status for a
   deleted file, and the page is left (Stage 21 can report such images, which have no status file).
-- Stage 17's file delete removes the PDF first, then the status file, then the images (those
+- A delete of one file, when it is built, removes the PDF first, then the status file, then the images (those
   `project.json` lists), so a run that saves a page after that list is read always finds the
   status file gone afterwards. A project delete removes all of them at once, which the checks above
   also cover.
@@ -4491,11 +4491,21 @@ In this order:
 
 ## Stage 17: Stop rendering PDFs in SPA
 
-**Status: not started.**
+**Status: complete** (2026-12-23). Deployed to dev (`take-off-backend` commit `0ea9f51`; SPA pull
+request #303, merged as `9aedcfc`); `just integration dev`, the SPA's `check` and the manual / sanity
+checks pass, and every project on dev has its `pdfs` list. The migration script has been removed from
+`take-off-backend` (step 6, commit `d810922`). Still to remove, once no old drafts are left and before
+Stage 22: `src/lib/projects/migrate-dev-drafts.ts` in the SPA (*Temporary: drafts saved during
+development*).
 
 **Goal:** the SPA uploads every drawing PDF to the server and shows the images the server made from
-it. No drawing PDF is opened or kept in the browser (DA-4, DA-7, DA-8). Downloaded images are kept
-in the browser, so each is downloaded only once (AD-13).
+it. No drawing PDF is opened or kept in the browser (DA-4, DA-7, DA-8).
+
+**The SPA changes only as far as this needs** (decided 2026-12-22). Where it now saves a drawing's PDF
+in the browser, it uploads it to a project instead. Where it now deletes a saved PDF, it deletes the
+project instead. Where it now draws from the PDF, it draws from the server's images. As now, a user
+has one drawing PDF open at a time, so the SPA uses one project at a time, with one PDF. Working with
+several projects is Stage 17.2.
 
 **Specifications are Stage 17.1.** Until then `/specification` works as now: it opens a file chosen on
 the user's computer and reads its text with pdf.js, in the browser. That is the only exception to
@@ -4511,279 +4521,315 @@ has read and write access to the SPA repository.
 | --- | --- | --- |
 | Show a drawing | pdf.js draws each page onto a canvas of 4 pixels per PDF point (288 DPI), where markup coordinates are stored: a 36 DPI preview, then a 144 DPI final pass stretched onto that canvas. Zoom (0.5× to 4×) scales the canvas with CSS and draws nothing again | `src/lib/pdf/render.ts`, `src/routes/+page.svelte`, `src/lib/zoom.ts` |
 | Read a legend | pdf.js renders the selected region at 288 DPI for Tesseract.js | `renderRegionForOcr`, `src/lib/legend/ocr.ts` |
-| Export the marked-up PDF | pdf.js renders each page with its count marks and annotations onto a canvas of 4 pixels per point (288 DPI, the markup's coordinates), which is saved as a JPEG; pdf-lib puts the JPEGs into a new PDF, one page each. The export is a picture of each page, not the original PDF with markup on top. `/table` and `/annotation` export too, from the PDF in the saved draft (`downloadPdfFromStorage`) | `src/lib/pdf/exportPdf.ts` |
-| Keep the drawing | The draft in IndexedDB holds the PDF's bytes, under an ID made from the file's name, size and date | `src/lib/persist.ts` |
+| Export the marked-up PDF | pdf.js renders each page with its count marks and annotations onto a canvas of 4 pixels per point (288 DPI, the markup's coordinates), which is saved as a JPEG; pdf-lib puts the JPEGs into a new PDF, one page each. `/table` and `/annotation` export too, from the PDF in the saved draft (`downloadPdfFromStorage`) | `src/lib/pdf/exportPdf.ts` |
+| Save the drawing | The draft in IndexedDB holds the PDF's bytes with its markup, under an ID made from the file's name, size and date (`saveDraft`) | `src/lib/persist.ts`, `src/routes/+page.svelte` |
+| Delete the drawing | `deleteDraft`, called in two places: *Clear Draft*, and choosing a different PDF, after the "Discard the existing draft?" prompt | `src/routes/+page.svelte` |
 | Read a specification | Not changed by this stage (Stage 17.1) | `src/lib/pdf/extract-text.ts`, `/specification` |
 
 **What changes for users**
 
 | | Before | After |
 | --- | --- | --- |
-| Uploading a drawing | Any PDF opens at once, rendered in the browser | The PDF is uploaded to a new project, and shown when the server has made its images, normally within 2 minutes. Over 20 MB or 20 pages, or not a valid PDF, it is refused with the reason |
-| Reopening a drawing | From the PDF kept in the browser | From the project, with images from the browser's cache, or downloaded once |
-| Another browser or computer | Nothing there | The project's images are there; the markup still isn't (see *What this doesn't do*) |
+| Uploading a drawing | Any PDF opens at once, rendered in the browser | The PDF is uploaded, and shown when the server has made its images, normally within 2 minutes. Over 20 MB or 20 pages, or not a valid PDF, it is refused with the reason |
+| Reopening a drawing | From the PDF kept in the browser | From the server's images: from the browser's cache, or downloaded once |
+| *Clear Draft*, or choosing a different PDF | Deletes the PDF and markup from the browser | Also deletes the project, with its PDF and images, from the server |
+| Job name | Kept in the browser; any length | The same as the project's name on the server; at most 100 characters |
 
-**How it works**
+**How it works in the SPA**
 
-- **Projects in the SPA.** *Upload PDF* creates a project named after the file
-  (`POST /v1/projects`), then uploads the PDF to it. The workspace shows which project is open, and a
-  simple list lets the user open or delete one of their projects (`GET /v1/projects`,
-  `DELETE /v1/projects/{id}`); renaming uses `PATCH`. The last project opened is remembered per user,
-  through the storage module (Stage 10).
-  - The API allows 100 characters in a project's name and 150 in a file's, so the SPA shortens longer
-    names before sending them (a file's keeps its `.pdf`).
-  - If the upload fails after the project is created, the SPA says so and deletes the project, so no
-    empty project is left in the list.
-- **The project's name replaces the job name** (decided 2026-12-22). The SPA's own job name, kept in
-  the draft, is removed. The name shown in the workspace is the project's, and changing it there
-  renames the project (`PATCH`). A blank name still goes back to the PDF's file name without its
-  extension. If the rename fails, the old name stays and an error is shown. Everything that used the
-  job name uses the project's name: `/table`, the CSV file names and the draft email.
-- **Clear Draft** (decided 2026-12-22) deletes the open project's markup (its draft and the
-  `takeoff_state_v2` copy) and its Quote (`takeoff_table_v1`) from the browser, and closes the file.
-  Today it leaves the Quote. The project, its name, its PDF and its images stay, so opening it again
-  shows the drawing with no markup and an empty Quote. As now, it doesn't ask first.
-- **Upload.** The SPA asks the API for a presigned POST and sends the file straight to S3, as Stage
-  12 built. It checks the size first, so a file over 20 MB is refused before it is sent.
-- **Waiting for the images.** The SPA polls `GET /v1/projects/{id}` (every 2 seconds, then less often)
-  until the PDF's status is `ready` or `failed`, showing that the drawing is being prepared. `failed`
-  shows its reason (the file's `error`: too many pages, not a valid PDF, or processing failed) and the
-  file is kept in the project, so the user can delete it (*Deleting a file*) or the project. Polling stops after 3 minutes with a message, and starts again when the
-  project is opened.
-- **How many pages.** Once a PDF is `ready`, its `images` list in the same response holds every page
-  number, so its length is the page count. Until then the list can be incomplete, so the SPA doesn't
-  use it (`data-design.md`, *Finding a project's files*).
-- **Deleting a file.** The project shows its files, each with its name and status, and the user can
-  delete one (`DELETE /v1/projects/{id}/pdfs/{fileId}`), after confirming, for example one that
-  failed. Its cached images and its draft are removed from the browser too. Deleting the file that is
-  open closes it.
-- **Showing a page** (AD-42). For each page the SPA gets its preview and SVG from its cache, or asks
-  the API for their download links (Stage 16) and downloads them, the preview first. The preview is
-  shown at once, stretched to the page. The SVG is then drawn once onto the page's canvas, replacing
-  the preview, and released; only the canvas is kept, as now. Markup keeps its coordinate space: 4 canvas pixels per
-  PDF point, so markup coordinates don't change and existing tools keep working. The SVG's own size
-  (in points) gives the page size, which replaces the size read from the PDF (page size detection).
-  Until the SVG arrives, the canvas takes its size from the preview (8 canvas pixels to each of its
-  pixels), which is within a point of the real size; it takes the SVG's exact size when that is drawn.
-  The SVG's size is the page's crop box, as pdf.js uses: `pdftocairo -svg` sizes the SVG from the crop box, and
-  Stage 13 checked that the sizes match, including pages with `/Rotate` and pages whose box doesn't
-  start at 0,0.
-- **Staying within the API's limit** (AD-24: 2 requests per second and 10 burst, shared by everyone
-  using the environment). Each page not in the cache takes one API request for its links (Stage 16),
-  so asking for a new 20-page drawing's pages all at once would be refused with 429. The downloads
-  themselves go straight to S3 and don't count.
-  - A page's links are asked for only when the page is needed: when it is opened, or when an export
-    reaches it. Opening a drawing doesn't fetch every page.
-  - At most **2** link requests are under way at once, through one queue; the page the user is looking
-    at goes first. Two requests for the same page share one.
-  - A 429 is retried by the API client, as for every call (`src/lib/auth/api.ts`: 3 retries, after
-    0.5, 1 and 2 seconds, or as `Retry-After` says). That alone isn't enough: 20 requests sent
-    together would also retry together, and some would still fail after the last retry. With 2 at a
-    time, the retries last longer than the wait for the next allowed request.
-  - If a page's request still fails, the page shows an error with *Try again*, and other pages are
-    unaffected. An export that can't get a page stops with an error, and saves no incomplete PDF.
-- **Zoom** works as now: it only scales the canvas with CSS, and nothing is drawn again. The canvas
-  now holds a real 288 DPI drawing instead of a stretched 144 DPI one, so the page is sharp up to
-  zoom 4 divided by the screen's device pixel ratio (zoom 2 on a 2× screen), twice today's range.
-  Stage 13 rejected redrawing the SVG at each zoom, which was too slow on complex sheets.
-- **Cutting a region** (a legend's names column, a symbol): the region is copied from the page's
-  288 DPI canvas, which now holds the SVG drawn at that resolution, instead of being rendered by
-  `renderRegionForOcr` from the PDF. A region is cut only once the SVG has been drawn: a legend scan
-  started while the page still shows its preview waits for it, and the regions are copied before the
-  user can move to another page.
-- **The image cache** (AD-13). Downloaded SVGs and previews are kept in the browser, keyed by
-  `{sub}/{projectId}/{fileId}/{n}`, through the storage module, and read only for the signed-in
-  user's `sub`. They are kept across sign-out (Stage 8.3 already keeps this cache), removed when the
-  project is deleted, and the oldest are removed if the browser runs short of space.
-- **Reading a legend** (until Stage 18 moves it to the server). The selected region is copied from
-  the page's 288 DPI canvas (*Cutting a region*) and given to Tesseract.js as before, with the default page segmentation mode:
-  Stage 13 found that mode 6 reads the same.
-- **Drafts.** A draft is keyed by project and file ID instead of the file's name, size and date, and
-  no longer holds the PDF's bytes. Its markup is still kept only in the browser.
-- **The other saved state.** Three `localStorage` entries hold one copy per user, for whichever
-  drawing is open, so with several projects one project's work could be shown in another (the
-  workspace lays `takeoff_state_v2` over the draft it loads). They change with the drafts:
-  - `takeoff_state_v2` (the open project's markup, also read by `/table` and `/annotation`) stays a
-    single copy, labelled with its project's ID. It is used only if that is the open project, and is
-    otherwise ignored. Each project's lasting copy is its draft in IndexedDB: the open project's draft
-    is saved before another project is opened, whose markup then replaces the copy. One copy per
-    project would fill `localStorage` (about 5 MB for the site), because the markup holds each legend
-    symbol as a PNG;
-  - `takeoff_table_v1` (the Quote) is kept per project, as Stage 20 expects;
-  - `takeoff_current_doc` holds the open project and file.
+- **Selecting a drawing PDF.** The SPA checks the size first, so a file over 20 MB is refused before
+  anything else happens. It then creates a project with the job name (`POST /v1/projects`), saves the
+  draft with the project's ID, asks for an upload link (`POST /v1/projects/{id}/pdfs`), and sends the
+  file straight to S3 (Stage 12). The API allows 150 characters in a file's name, so a longer one is
+  shortened, keeping its `.pdf` (*Names the API accepts*, below). The draft is saved before the upload
+  so that, if the tab is closed part way, the project isn't lost track of: *Clear Draft* can still
+  delete it.
+- **Selecting a different PDF** keeps today's "Discard the existing draft?" prompt. On yes, the SPA
+  deletes the old project on the server, then the old draft, then uploads the new file.
+- **Selecting the same PDF again** restores its draft, as now, with no second upload, unless its
+  project has no PDF because the upload never finished: then it is uploaded to that project.
+- **Names the API accepts.** The API refuses names with control or invisible formatting characters
+  (Unicode category C, such as soft hyphens and the joiners in some emoji), and counts whole
+  characters (code points). So the SPA removes those characters from the project's name and the file's
+  name, trims the ends, then shortens by whole characters, never cutting an emoji in half.
+- **Waiting for the images.** The SPA shows "Preparing the drawing", and polls `GET /v1/projects/{id}`
+  (every 2 seconds, then less often) until the PDF's status is `ready` or `failed`. It stops after 3
+  minutes with a message; a reload, or leaving the workspace and returning, starts it again.
+- **Opening a project.** One function, `openProject(projectId)`, is used after an upload, on a reload,
+  and on returning to the workspace before the drawing was opened (the live session has a project but no
+  page count; today `onMount` restores a live session and assumes the page was drawn). It calls
+  `GET /v1/projects/{id}` once, then:
+  - `ready`: shows the page at once;
+  - `pending` or `processing`: shows "Preparing the drawing" and polls, with a new 3-minute limit;
+  - `failed`, or 404: see *Failures*;
+  - no PDF, and its upload is still running in this tab: shows "Uploading the drawing", and carries on
+    when the upload ends;
+  - no PDF, and no upload running (the tab was closed or reloaded part way): says the upload didn't
+    finish and asks for the same file again. *Clear Draft* works too;
+  - any other error (no connection, a 500, or a 429 or 503 that outlasts the API client's retries):
+    shows the error with *Try again*. The project and the draft are never deleted because of it.
+- **An error while polling** doesn't stop it: the SPA asks again at the next interval, until the
+  3-minute limit. The exceptions are 404 (*Failures*), and having to sign in again or having no access,
+  which stop it and are shown as for any other API call.
+- **Leaving the workspace during an upload or the wait.** Polling stops with the page. The upload
+  carries on, because it is kept in a module in `src/lib/projects/`, not in the page's component; only
+  a reload or closing the tab stops it.
+- **Late replies are ignored.** Each open or upload gets a number, as `renderRequestId` gives each
+  render now. Leaving, *Clear Draft* and choosing a different PDF change the number the page expects, so
+  a reply to an earlier one changes nothing on the page, and two polls never run at once. *Clear Draft*
+  and choosing a different PDF also cancel a running upload.
+- **Which PDF.** The first one in the response's `pdfs`; any others are ignored. Once it is `ready`,
+  its `images` list holds every page number, so its length is the page count. Until then the list can
+  be incomplete, so the SPA doesn't use it.
+- **Showing a page** (AD-42). The SPA gets the page's preview and SVG from its cache (below), or asks
+  the API for their links (Stage 16) and downloads them. The preview is shown at once, stretched to
+  the page. The SVG is then drawn once onto the page's canvas, replacing the preview, and released.
+  - **The canvas is filled white before the SVG is drawn**, on screen and for the export: Poppler's SVGs
+    have no background. Without it, blank parts of the page would be black in the exported JPEGs, and
+    see-through on screen and in the images given to Tesseract.js.
+  - Markup keeps its coordinate space, 4 canvas pixels per PDF point, so existing markup and tools
+    keep working. Zoom and scrolling work as now, in CSS only.
+  - The SVG's own size, in points, is the page's crop box, as pdf.js uses (Stage 13), and gives the
+    page size for page size detection. Until the SVG arrives, the canvas takes its size from the
+    preview (8 canvas pixels to each of its pixels). Its size is rounded up to whole pixels, so it can be
+    up to 2 points larger than the page (1.45 measured on A3), inside page size detection's 3 points.
+  - If a page can't be loaded, the page shows an error with *Try again*.
+- **The API's limit** (AD-24: 2 requests per second and 10 burst, shared by everyone using the
+  environment). A page's links are asked for only when the page is shown or an export reaches it, one
+  page at a time, and the API client already retries a 429, so no request queue is needed.
+- **Leaving the workspace before the SVG is drawn.** The live session (`takeoff-session.ts`) records
+  whether the SVG was drawn. If it wasn't, the page is loaded again on return. Without this the page
+  would stay on its preview, as it can today, and a legend scan would wait for ever.
+- **Reading a legend.** The region is cut from the page's 288 DPI canvas, instead of being rendered by
+  `renderRegionForOcr`, and given to Tesseract.js as before. A scan waits until the SVG is drawn, and
+  all its regions are cut before the user can move to another page. If the SVG can't be loaded, the scan
+  stops with an error, and can be started again once *Try again* has loaded the page.
+- **Exporting the marked-up PDF** works as now, from the workspace, `/table` and `/annotation`, with
+  each page drawn from its SVG, one page at a time. The scale stays at 4, because the marks are drawn
+  in the markup's coordinates. If a page can't be downloaded, an error is shown and nothing is saved.
+  - It first gets the project (`GET /v1/projects/{id}`), and goes on only if the PDF's status is
+    `ready`, taking the page count from its `images`. Otherwise it says the drawing isn't ready and
+    saves nothing: `/table` and `/annotation` can start an export while the images are still being
+    made, when the list of pages can be incomplete.
+  - `downloadPdfFromStorage` shows its own errors, with an alert as for its existing messages, because
+    `/table` and `/annotation` don't catch them. The workspace's `downloadPdf` shows them too.
+- **The draft** holds the project's ID instead of the PDF's bytes. Its key, its markup,
+  `takeoff_state_v2`, `takeoff_table_v1` and `takeoff_current_doc` stay as they are.
+- **Clear Draft** deletes the project on the server (`DELETE /v1/projects/{id}`), then the draft, as
+  now. It still doesn't ask first, and still leaves the Quote.
+- **The job name is always the project's name.**
+  - A new project is named after the PDF's file name without its extension, cut to the API's 100
+    characters (*Names the API accepts*), or "Untitled Project" if that is empty. The SPA shows the
+    name the API returns.
+  - Renaming the job renames the project first (`PATCH /v1/projects/{id}`), and the new name is shown
+    only once that succeeds. If it fails, the old name stays and an error is shown. The name field
+    takes at most 100 characters.
+  - Confirming a blank name still goes back to the file name, and renames the project to it.
+  - When the project is opened, the server's name replaces the draft's, in case it was changed
+    elsewhere. The copies in the draft and `takeoff_state_v2` stay, because `/table` and the CSV file
+    names read them.
+- **Failures**
+  - The upload fails, or the PDF's status is `failed`: the SPA shows the reason (for `failed`, the
+    file's `error`), and deletes the project and the draft, so the user can choose another file.
+  - A project can't be deleted: the SPA shows an error, and keeps the draft and the project. A 404
+    counts as deleted.
+  - The draft's project no longer exists (404 when it is opened): the SPA says so, and *Clear Draft*
+    removes the draft.
+- **pdf.js and pdf-lib.** After this stage only the specification page uses pdf.js, so the workspace
+  no longer preloads it (`preloadPdfJs`). pdf-lib stays, for the export.
 
-  Deleting a file or project removes its entries, and the `takeoff_state_v2` copy if it is that
-  project's. Price lists, price memory and item types stay per
-  user.
-- **Old drafts.** Drafts saved before this stage hold a PDF and no project, and can't be opened from
-  the server. They are deleted, with the old `takeoff_state_v2`, `takeoff_table_v1` and
-  `takeoff_current_doc`, when their user next signs in. They are under that user's own names
-  (`takeoff.<sub>.…`), so Stage 10's clean-up, which knows only the names without a `sub`, doesn't
-  find them: the `takeoff_db` database goes up a version, and the upgrade empties it. Only dev testers
-  have used the SPA, and they are told before the deploy, so they can export anything they want to
-  keep first.
-- **Exporting the marked-up PDF** works as now, with each page drawn from its image instead of by
-  pdf.js: the page and its count marks and annotations onto a canvas of 4 pixels per point (288 DPI),
-  saved as a JPEG, and the JPEGs put into a new PDF with pdf-lib. The scale must stay at 4, because the
-  marks are drawn in the markup's coordinates. `/table` and `/annotation` export the open project's
-  file the same way, through the image cache. The export never needed the original PDF's contents, so
-  it needs no server change. (An export that keeps the original PDF's vectors, with the markup laid
-  on top on the server, would be better than today's; it isn't needed for this stage.)
-- **pdf.js and pdf-lib.** After this stage only the specification page uses pdf.js; Stage 17.1
-  removes it. pdf-lib stays, for the export.
+**The image cache** (AD-13), for one project:
 
-**Decisions for step 1** (record them in this stage before writing code):
+- A separate IndexedDB database, `takeoff_images_db`, opened through the storage module's
+  `openUserDatabase`, so it is kept per user. The browser's Cache API can't be used: at each release
+  the service worker deletes every cache but its own.
+- One record per page, keyed by project ID, file ID and page number, holding the SVG and the preview.
+  A record is saved only once both have downloaded. A file's images don't change once it is `ready`,
+  so records never go stale.
+- The cache is emptied wherever the SPA deletes a project, and when it creates one, so it holds at
+  most one project: about 55 MB for 20 average pages, and about 260 MB for 20 of the most complex.
+- A cache error is treated as "not cached". If a draft can't be saved because the browser's storage is
+  full, the SPA empties the cache and tries again, because the markup matters more.
+- It is kept across sign-out. The oldest entries aren't removed one by one; Stage 17.2 adds that.
 
-- **Persistent storage** (left to this stage by Stage 13): whether to call
-  `navigator.storage.persist()`. Recommended: no. Images can be downloaded again, and the markup is
-  at no more risk than today until Stage 20 saves it on the server.
-- **A deleted file's state** in `project.json` (*Python files*, below).
+**Temporary: drafts saved during development.** Drafts saved before this stage hold a PDF and no
+project. When one is opened, the SPA uploads its PDF as if it had just been selected, gives the
+project the draft's job name, and keeps the markup.
+
+- The project's ID is saved in the draft at once, so a reload doesn't upload the PDF again, unless the
+  project has no PDF: then the draft's bytes are uploaded to it, without asking for the file. The bytes
+  are removed only when the PDF is `ready`. If the upload or the processing fails, the reason is shown
+  and the new project is deleted, but the draft keeps its markup and its bytes, unlike a newly
+  selected PDF's.
+- The code is only for data saved during development. It is in its own file,
+  `src/lib/projects/migrate-dev-drafts.ts`, with its own test file and a single call from
+  `src/routes/+page.svelte`. The file and the call have the same comment, so that a search finds both:
+  `TEMPORARY: migrates drafts saved during development, which hold PDF bytes. Remove once no such
+  drafts are left.`
+- **Follow-up:** remove the file, its tests and the call once no such drafts are left, and before Stage
+  22 sets up test and prod, whose users never have any.
+
+**The `pdfs` list in `project.json`**
+
+- `project.json` gains `"pdfs": ["<fileId>", …]`, in the order the uploads arrived. A new project
+  starts with `[]`. File IDs can't give this order: they are made when the upload link is issued, and
+  aren't guaranteed to be in creation order.
+- When a PDF's entry in `files` becomes `ready`, its ID is added to `pdfs` in the same conditional
+  write, unless it is already there. That includes the failure handler's `take_over`, which sets the
+  entry of a PDF whose run crashed before doing so. When a PDF's entry becomes `deleted`, its ID is
+  removed in the same write (today only a project delete does this).
+- **A failed PDF stays listed.** Over 20 pages or unreadable, the PDF and its `files` entry are
+  removed, but its status file stays, and the SPA needs its ID to show the reason.
+- `GET /v1/projects/{id}` returns the PDFs in this order, then, in ID order, any whose upload event
+  hasn't been handled yet. An ID with neither a PDF nor a status file in the folder is left out. The
+  response's shape doesn't change.
+- **No `pdfs` list gives 500**, in the shared error shape, and the project's ID is logged. There is no
+  other order to fall back on. Nothing but the migration script adds a missing list: a list started by
+  the API or a Lambda would be incomplete, and the script would then skip the project.
 
 **What this doesn't do.** The markup (legend, marks, measurements, areas, annotations and the Quote)
-is still kept only in the browser: Stage 20 saves it to the server as the project's JSON data files
-(Stage 11's API). Specifications are still read in the browser until Stage 17.1. Legend scanning still runs in the browser until Stage 18. Working offline still
-waits for Stage 24.
+is still kept only in the browser: Stage 20 saves it to the server. Legend scanning still runs in the
+browser until Stage 18. Working offline still waits for Stage 24. One PDF can't be deleted without its
+project (*Not covered by this plan*).
 
 **SPA changes** (in the SPA repository)
 
-- A projects module (`src/lib/projects/`): the API calls above, the upload, and polling for status.
-- The image cache module, through the storage module, with the queue for link requests (*Staying
-  within the API's limit*).
-- `src/routes/+page.svelte` and its components: upload through the project, the waiting and failure
-  states, the project list, and pages shown from their preview, then their SVG drawn once at 288 DPI
-  (*Showing a page*, above); `src/lib/pdf/render.ts` replaced by drawing SVGs; regions cut from the
-  page's canvas instead of `renderRegionForOcr`.
-- `src/lib/persist.ts` and `src/lib/session/takeoff-session.ts`: drafts keyed by project and file,
-  without PDF bytes; old drafts deleted when their user signs in.
-- `takeoff_state_v2` labelled with its project, `takeoff_table_v1` kept per project, and
-  `takeoff_current_doc` holding the open project and file (*The other saved state*): the workspace, `/table`, `/annotation` and `src/lib/session/shared-drawing-selection.ts`.
-- `src/lib/pdf/exportPdf.ts`: each page drawn from its SVG instead of by pdf.js, and
-  `downloadPdfFromStorage` using the open project's file instead of the draft's PDF.
+- `src/lib/projects/` (new): the API calls, the upload, polling, and downloading and caching images;
+  `migrate-dev-drafts.ts` (temporary).
+- `src/lib/pdf/render.ts`: draws a page from its preview and SVG instead of with pdf.js;
+  `renderRegionForOcr` and `preloadPdfJs` removed.
+- `src/lib/pdf/exportPdf.ts`: each page drawn from its SVG, and `downloadPdfFromStorage` uses the
+  draft's project.
+- `src/lib/persist.ts` and `src/lib/session/takeoff-session.ts`: the project's ID instead of the PDF's
+  bytes, and whether the SVG was drawn.
+- `src/routes/+page.svelte`: the changes above, and the waiting and failure states.
 - `docs/requirements.md` (Loading a PDF, Job Name, Page Size Detection, Saving, *Clear Draft*),
   `docs/validation-rules.md` (Loading a PDF, Job Name, and *Save PDF*'s alerts), `README.md` and
   `CLAUDE.md` (Rendering Pipeline, Persistence, PDF Export).
 
-**Python files** (in `take-off-backend`), for deleting a file:
+**Python files** (in `take-off-backend`)
 
-- `lambdas/api/pdfs.py`: `DELETE /v1/projects/{id}/pdfs/{fileId}`. A project not in the caller's own
-  list, or a file it doesn't list (no PDF and no status file, as `details()` lists them), gives 404;
-  an invalid `fileId` gives 404. Otherwise it deletes, in this order, `pdf/{fileId}.pdf`, then
-  `images/{fileId}/status.json`, then the file's page images, and returns 204. The order matters to
-  a processing run still working on the file (Stage 14, *A file or project deleted*). Earlier versions
-  are removed later by the bucket's lifecycle rule, as for a project.
-  - **Which files:** those the project's `project.json` lists for that file ID (AD-43), not a listing
-    of the folder. Their `ready` entries are removed once they are deleted. S3 reports a refused
-    delete inside a successful reply, so the reply's `Errors` are checked: an entry is removed only if
-    its file was deleted.
-  - **`pending` entries** belong to a run that is still writing: it finds the status file gone, and
-    deletes its images and their entries itself (Stage 14).
-  - **A `deleted` state for a file.** Step 1 decides whether a file needs one in `project.json`, so
-    that a writer (the processing Lambda, the failure handler) can tell a deleted file from a deleted
-    project, and records it in `data-design.md`. It must cover an upload link used again in its 5
-    minutes after the file is deleted: today the run would process that PDF, but its entry is gone, so
-    a later project delete would leave the PDF behind.
-  - `ProjectBusy` and `ConflictingUpdate` give 503, and `ProjectDeleted` 404, as for uploads.
-- `lambdas/failure_handler/handler.py`: a run that crashes after its file was deleted. Now, with no
-  status file and no PDF, the handler changes nothing, so the run's images and `pending` entries stay
-  for good, and the entries stop a later project delete from finishing. Instead it takes the file's
-  entries over (`ProjectFile.take_over`), deletes its images and removes their entries, and writes no
-  status. Its role already allows this.
-- `lambdas/api/project_store.py`: `delete_file(sub, project_id, file_id)`, doing the deletes above.
-- `scripts/ops/user_projects.py` needs no change.
+- `lambdas/common/project_file.py`: the `pdfs` list, in `new_document`, `mark_ready`, `take_over`
+  and the project delete. `read` doesn't add a missing list.
+- `lambdas/api/project_store.py`: `details()` takes the order from `project.json`. If there is no
+  `project.json`, the project has been deleted, so it gives 404.
+- `scripts/ops/add_pdf_lists.py`, run with
+  `just add-pdf-lists <env> [--dry-run] [--profile <profile>]`: a one-time migration, modelled on
+  `add_project_files.py` (in git before commit `1583311`), with the same account and profile checks.
+  - It adds `pdfs` to every `project.json` that has none, and leaves the rest alone, so it is safe to
+    run again. Projects marked `deleted` are skipped and reported.
+  - It lists each file with a `ready` PDF entry or a status file entry, so failed PDFs are included, in
+    order of first appearance in `files`. For the oldest projects the original order was never
+    recorded.
+  - Each write is conditional on the ETag, and made again on a fresh copy after a conflict, so it is
+    safe while the API and Lambdas are running.
+- `scripts/ops/user_projects.py` needs no change, but `just list-project-files` reports an error for a
+  project that hasn't been migrated.
 
-**AWS resources:** none new, and no new permissions. The delete route uses the API Lambda's existing
-S3 access on `users/*` (Stage 3), as the project delete does. The data bucket's CORS already allows
-the site's origin for uploads and downloads (Stages 12 and 16).
+**AWS resources:** none new, and no new permissions. The data bucket's CORS already allows the site's
+origin for uploads and downloads (Stages 12 and 16).
 
 In this order:
 
-1. Check the table of PDF uses against the SPA's `main`. Settle the decisions and write them in this
-   stage.
-2. `take-off-backend`: the file delete and the failure handler's change, with their tests;
-   `just check`; commit and push; `just deploy dev`. Update `architecture/data-design.md` in
-   `theserver` (deleting a file).
-3. In the SPA repository, on a branch: the changes above and their tests. Tell the dev testers that
-   drafts and Quotes saved before this change will be deleted. Open a pull request, which runs `check`, and merge
-   it when it passes. The push to `main` deploys the SPA to dev.
-4. `just integration dev`, then the manual / sanity checks below.
+1. Check the table of PDF uses against the SPA's `main`.
+2. `take-off-backend`: the `pdfs` list and the migration script, with their tests, its recipe and its
+   line in `README.md`'s table of scripts; `just check`; commit and push.
+3. `just deploy dev`, then straight away `just add-pdf-lists dev --dry-run` and `just add-pdf-lists
+   dev`: until it finishes, existing projects give 500. Not before the deploy: the old code wouldn't
+   add new uploads to the list. Run it a second time to check it changes nothing. Then
+   `just integration dev`.
+4. In the SPA repository, on a branch: the changes above and their tests, and the existing unit tests
+   that rely on pdf.js or the PDF's bytes (listed under *Automated tests*). Open a pull request, which
+   runs `check`. **Before merging**, save a draft with markup and a changed job name on dev, for the
+   old-draft check in step 5. Merge when `check` passes: the push to `main` deploys the SPA to dev.
+5. The manual / sanity checks below.
+6. Remove the migration script, its recipe, its tests and its line in `README.md` from
+   `take-off-backend`.
 
 **Automated tests**
 
-- SPA unit tests (Vitest, run by `check`), with the API, S3 and image downloads stubbed:
-  - *Upload PDF* creates a project and uploads the file to the presigned POST, and a file over 20 MB is
-    refused without a request;
-  - polling: `processing` then `ready` shows the pages; `failed` shows its reason; it stops after 3
-    minutes;
-  - deleting a file asks first, calls the delete route, removes its cached images and its draft, and
-    closes it if it is open; an API error leaves everything as it was;
-  - a page shown from an SVG has the same coordinate space as before (4 pixels per point), so a mark
-    placed at a point is drawn at the same place, and the page size comes from the SVG;
-  - a page shows its preview first, then the SVG drawn onto a canvas of 4 pixels per point; the SVG
-    is not kept; zoom only changes the canvas's CSS size and draws nothing;
-  - the image cache: a cached page makes no request; keys hold the signed-in `sub`; another `sub`'s
-    entries are never read; deleting a project removes its entries;
-  - link requests: with 20 uncached pages asked for at once, never more than 2 are under way, the page
-    being viewed goes first, and the same page asked for twice makes one request; with the API stubbed
-    to allow 10 and then 2 a second, answering 429 to the rest, all 20 pages arrive; opening a drawing
-    asks only for the page shown; a page still refused after the retries shows an error, and *Try
-    again* loads it; an export that can't get a page saves nothing;
-  - legend OCR gets a 288 DPI image of the selected region, including on a page with `/Rotate`; a scan
-    started while only the preview is shown waits for the SVG;
-  - with two projects, each shows only its own markup and Quote, in the workspace, `/table` and
-    `/annotation`; deleting one leaves the other's; there is only ever one `takeoff_state_v2`, and one
-    labelled with another project is ignored; a change made just before switching project is still
-    there on switching back;
-  - changing the name in the workspace renames the project, and `/table` and the exports use the new
-    name; a blank name becomes the PDF's file name; a failed rename keeps the old one; drafts hold no
-    job name;
-  - *Clear Draft* deletes the open project's draft, `takeoff_state_v2` copy and Quote, and closes the
-    file, but calls no delete route and leaves the cached images and other projects' work;
-  - a name too long for the API is shortened; an upload that fails deletes the project it created;
-  - drafts hold no PDF bytes; old drafts and the old `localStorage` entries are deleted when their
-    user signs in, and other users' are left alone;
-  - export draws each page from its SVG at 4 pixels per point, with its marks in the right places, and
-    gives one PDF page per drawing page, from the workspace, `/table` and `/annotation`;
+- Existing SPA unit tests: 12 files use the pdf.js rendering functions or the PDF's bytes, and are
+  changed to use a project and its images where they need it, keeping what each one checks:
+  `src/lib/pdf/render.test.ts`, and in `src/routes/__tests__/`, `category-label-saving`,
+  `clear-draft-view-reset`, `escape-key`, `export-drawing-scoped`, `legend-drawing-scoped`,
+  `legend-label-edit-cancel`, `legend-multibox`, `legend-scan-error-per-drawing`,
+  `new-pdf-area-reset`, `project-name-display` and `reupload-same-pdf`.
+- New SPA unit tests (Vitest, run by `check`), with the API, S3 and image downloads stubbed:
+  - selecting a PDF creates a project, saves its ID in the draft, and uploads the file; the draft holds
+    no PDF bytes; a file over 20 MB is refused without a request;
+  - polling: `processing` then `ready` shows the first page; it stops after 3 minutes; only the first
+    PDF listed is used;
+  - a failed upload and a `failed` PDF each show the reason and delete the project and the draft;
+  - *Clear Draft*, and choosing a different PDF after agreeing to the prompt, delete the project and
+    then the draft; refusing the prompt deletes nothing; a delete that fails keeps both; a 404 counts
+    as deleted; choosing the same PDF again uploads nothing;
+  - opening a project: each result listed in *Opening a project*; an interrupted upload asks for the
+    file, and choosing it uploads it to the same project;
+  - errors: one while polling is followed by another try, up to the limit; one when opening shows *Try
+    again*, which works, and deletes nothing;
+  - leaving during an upload and returning: one upload only, then polling starts; leaving while waiting
+    and returning polls again with a new limit; a late reply after *Clear Draft*, or after choosing a
+    different PDF, changes nothing;
+  - names: control and formatting characters are removed, and an emoji at the 100 or 150 character limit
+    isn't cut in half;
+  - the job name: a new project's name, one over 100 characters, renaming, a blank name, a failed
+    rename, and a server name that differs from the draft's;
+  - the canvas is filled white before the SVG is drawn, on screen and in the export;
+  - a page shows its preview, then its SVG on a canvas of 4 pixels per point; a mark is drawn at the
+    same place as before; the page size comes from the SVG; zoom draws nothing;
+  - leaving the workspace while only the preview is shown, and returning, loads the SVG;
+  - legend OCR gets a 288 DPI image of the region, including on a page with `/Rotate`; a scan started
+    while only the preview is shown waits for the SVG, and stops with an error if it can't be loaded;
+  - export gives one PDF page per drawing page, with its marks in the right places, from the workspace,
+    `/table` and `/annotation`; one that can't get a page, or whose PDF isn't `ready`, saves nothing and
+    shows why, from all three;
+  - the image cache: a cached page makes no request; a half-downloaded page isn't saved; another
+    user's or file's pages are never used; deleting and creating a project empty it; a cache error
+    still shows the page; when storage is full the draft is still saved;
+  - old drafts: the PDF is uploaded once, the markup and job name are kept, and the bytes go when it is
+    `ready`; a failure keeps the markup and the bytes; an interrupted upload is made again from the bytes;
   - only the specification reader imports `pdfjs-dist`.
-- Unit (`take-off-backend`), the file delete: 204, and the PDF, the status file and every image are
-  gone, in that order; a file with only a status file (failed) is deleted; another user's project, an
-  unknown file and an invalid `fileId` give 404; other files in the project are untouched. The
-  deleted files' entries are gone from `project.json`, and the other files' are unchanged. A file S3
-  refuses to delete keeps its entry.
-- Unit (`take-off-backend`), the failure handler: for a run that crashed after its file was deleted,
-  no images or entries of that file are left, no status is written, and a project delete then finishes.
-- Integration (`take-off-backend`, `tests/integration/test_pdf_delete.py`): upload the 4-page fixture,
-  wait for `ready`, and delete it: it is no longer in `GET /v1/projects/{id}`, and nothing is left
-  under its `pdf/` and `images/` keys; the 21-page fixture, once `failed`, can be deleted the same way;
-  the second test user gets 404 deleting the first user's file; deleting while it is `processing`
-  leaves nothing behind 2 minutes later.
+- Unit (`take-off-backend`):
+  - `pdfs`: empty in a new project; a PDF is added when it becomes `ready`, once only, in arrival order;
+    a data file or image isn't added; a failed PDF stays; a project delete removes the IDs; a missing
+    list isn't created; `take_over` adds a PDF it sets to `ready`, but not one that is gone;
+  - `GET /v1/projects/{id}`: the list's order, when it differs from ID order; a PDF not yet in the list
+    comes last; no list gives 500, and an empty one 200;
+  - the migration script: adds a missing list in `files` order; keeps an existing list, even an empty
+    one; includes a failed PDF; leaves out an upload that never arrived; skips a deleted project;
+    `--dry-run` writes nothing; a conflicting write is made again.
+- Integration (`take-off-backend`): two PDFs uploaded one after the other to a project are listed in
+  that order.
 
 **Manual / sanity checks**
 
-- Upload the 4-page and 20-page fixtures from `tests/fixtures/pdfs/`: each shows "preparing", then its
-  pages, within 2 minutes. The 21-page fixture and a non-PDF are refused with the reason; the 20 MB
-  limit is checked before upload.
-- Export a 20-page drawing none of whose pages is in the browser's cache: every page is in the PDF.
-  If the network panel shows any 429, check that it was retried: the browser must be able to read
-  API Gateway's 429 (it needs the CORS headers), or the API client sees a lost connection, which it
-  doesn't retry.
-- Mark up a drawing, reload: the markup is in the same places. The network panel shows no image
-  downloads on the reload (the cache is used).
-- Open `2403-12-C…` and a typical sample sheet, and zoom to 4 on a high-DPI screen and on a normal
-  one, within Stage 13's changed limits (AD-42): the preview within 1 second of opening a page, the
-  sharp page within 2 seconds on the typical sheet (about 5 seconds on `2403-12-C…`), each zoom
-  step within 1 second, and sharp up to zoom 4 divided by the device pixel ratio.
-- Delete a failed upload and a ready one from a project: each goes from the list, and the other files
-  stay.
+- Upload the 4-page and 20-page fixtures from `tests/fixtures/pdfs/`: each shows "Preparing the
+  drawing", then its pages, within 2 minutes. The 21-page fixture and a non-PDF are refused with the
+  reason, and leave no project (`just list-projects dev <address>`).
+- Mark up a drawing and reload: the markup is in the same places, and the network panel shows no image
+  downloads for pages already seen.
+- Open `2403-12-C…` and a typical sample sheet, and zoom to 4 on a high-DPI screen and on a normal one,
+  within Stage 13's changed limits (AD-42): the preview within 1 second of opening a page, the sharp
+  page within 2 seconds on the typical sheet (about 5 seconds on `2403-12-C…`), each zoom step within 1
+  second, and sharp up to zoom 4 divided by the device pixel ratio.
+- Close the tab during an upload (slowed in the browser's developer tools) and open the site again: it
+  says the upload didn't finish, and choosing the same file uploads it. Go to `/table` while a drawing
+  is being uploaded or prepared, and return: it carries on, and the drawing is shown. An export from
+  `/table` in the meantime says the drawing isn't ready.
+- Go offline in the developer tools for a few seconds while a drawing is being prepared: it is still
+  shown when it is ready.
 - Read a legend from an uploaded drawing: the labels are as good as before.
-- Export the marked-up PDF, and open it: the pages and marks look as they did before this stage.
-- Open two projects in turn, each with markup and a Quote: each shows its own. Export from the
-  workspace, `/table` and `/annotation`.
-- Rename a project in the workspace: the new name is in the project list, on `/table` and in the CSV
-  file's name, and is still there after a reload.
-- *Clear Draft* on a project with markup and a Quote, then open it again: the drawing is there, with no
-  markup and an empty Quote.
+- Export a 20-page drawing none of whose pages is cached, from the workspace, `/table` and
+  `/annotation`: every page is there, on a white background, with its marks as before. If the network
+  panel shows any 429, check that it was retried: the browser must be able to read API Gateway's 429
+  (it needs the CORS headers), or the API client sees a lost connection, which it doesn't retry.
+- Rename the job: `just list-projects` shows the new name, and it is still there after a reload, on
+  `/table` and in the CSV file's name.
+- *Clear Draft*, and choosing a different PDF: the old project is gone from `just list-projects`.
+- Open the draft saved on dev before the merge (step 4): its PDF is uploaded, and its markup and job
+  name are kept.
 - The specification page still opens and reads a PDF from the computer, as before.
-- Sign in as another user in the same browser: they don't see the first user's projects or images.
+- Sign in as another user in the same browser: they don't see the first user's drawing.
 - The SPA's existing features still work for a signed-in user (the list in Stage 7's checks, apart
   from working offline, which waits for Stage 24).
 
@@ -4796,8 +4842,8 @@ In this order:
 **Goal:** specification PDFs are uploaded to the project and their text is read on the server, so no
 PDF is opened in the browser at all, and pdf.js is removed from the SPA.
 
-**Before this stage:** Stage 17 is complete: the SPA has projects, uploads and polling, and the API can
-delete a file. Claude has read and write access to the SPA repository.
+**Before this stage:** Stage 17 is complete: the SPA uploads a drawing to a project, and polls for
+its status. Claude has read and write access to the SPA repository.
 
 **How it works now** (SPA `main` at `ecf7177`; check it again in step 1): `/specification` opens a PDF
 from the user's computer, pdf.js extracts each page's text (`src/lib/pdf/extract-text.ts`), and the
@@ -4817,7 +4863,8 @@ spaces. Nothing is saved: a reload empties the page. There is no page limit.
   specification with no text (a scan) shows the same message as now. Search, highlights and zoom are
   unchanged, and highlights are still not saved.
 - **Drawings and specifications are kept apart:** a specification is never offered as a drawing in the
-  workspace, nor a drawing on the specification page.
+  workspace, nor a drawing on the specification page. A specification is a second PDF in the project's
+  `pdfs` list, so the workspace, which uses the first PDF (Stage 17), must use the first **drawing**.
 
 **Decisions for step 1** (record them in this stage before writing code):
 
@@ -4829,16 +4876,18 @@ spaces. Nothing is saved: a reload empties the page. There is no page limit.
 - **The page limit.** DA-6 allows 20 pages, but specifications are often longer, and extracting text is
   much quicker than making images. Recommended: a higher limit for specifications, set from the time
   measured on a long one; update DA-6 with it. The 20 MB limit stays.
-- **No project open.** Recommended: the specification page asks the user to open a project, or creates
-  one named after the file, as *Upload PDF* does.
+- **No project open.** Recommended: the specification page asks the user to upload a drawing first,
+  because the SPA uses one project at a time, made for its drawing (Stage 17).
+- **What *Clear Draft* does to specifications.** In the workspace it deletes the project (Stage 17), and
+  so its specifications too. Decide whether that is acceptable until Stage 17.2, which stops it.
 
 **Python files** (in `take-off-backend`)
 
 - `lambdas/common/keys.py`: `text_key(sub, project_id, file_id)`.
 - `lambdas/api/pdfs.py`: `kind` in the upload request (400 for any other value) and in the presigned
   POST's fields and conditions.
-- `lambdas/api/project_store.py`: each file's `kind` in the project's details. The file delete (Stage
-  17) also deletes `text/{fileId}.json`, after the status file.
+- `lambdas/api/project_store.py`: each file's `kind` in the project's details. Deleting a
+  project needs no change: it deletes every file `project.json` lists.
 - `lambdas/api/texts.py`: `GET /v1/projects/{id}/text/{fileId}` returns a 5-minute link to the text, as
   `images.py` does for images (Stage 16), with `Cache-Control: no-store`. 404 for another user's
   project, an invalid `fileId`, or no text file.
@@ -4892,11 +4941,11 @@ In this order:
   an unknown one gives 400; the processing Lambda writes a specification's text, one string per page
   (an empty one for a page with no text), and no images; a drawing still gets images and no text; the
   page limit of each kind; a crashed run leaves no text or entry; the text route's link and its 404s;
-  deleting a file, or its project, deletes its text.
+  deleting its project deletes its text.
 - Infra: the two roles have exactly the access above.
 - Integration (`take-off-backend`, `tests/integration/test_specification.py`): upload the specification
   fixture; it reaches `ready`, and its text link returns each page's text, from the site's origin too;
-  the second test user gets 404; deleting the file leaves nothing under its `pdf/`, `images/` and
+  the second test user gets 404; deleting the project leaves nothing under its `pdf/`, `images/` and
   `text/` keys.
 
 **Manual / sanity checks**
@@ -4906,6 +4955,61 @@ In this order:
   finds the same phrases.
 - The browser's network panel shows no PDF downloaded, and no pdf.js file.
 - Reload, and open the specification again from the project's list, without another upload.
+
+---
+
+## Stage 17.2: Several projects in the SPA
+
+**Status: not started.** Moved out of Stage 17 on 2026-12-22, to keep that stage's changes to the SPA
+small.
+
+**Goal:** a user can keep several projects, each with its own drawing, markup and Quote, and open any
+of them.
+
+**Before this stage:** Stages 17 and 17.1 are complete: the SPA uploads drawings and specifications to
+one project at a time, and deletes that project when its draft is cleared or replaced.
+
+**How it works after this stage**
+
+- **A project list** (`GET /v1/projects`) lets the user open one of their projects. The workspace shows
+  which is open, and the last one opened is remembered per user, through the storage module. If it no
+  longer exists (404), it is forgotten and the list is shown.
+- **Uploading a PDF** always creates a new project, and leaves the others alone, so the "Discard the
+  existing draft?" prompt goes. Choosing the same PDF again also creates a new project.
+- **Clear Draft** (decided 2026-12-22) deletes the open project's markup and its Quote from the browser,
+  and closes the project. The project, its name, its PDF and its images stay on the server, so opening
+  it again shows the drawing with no markup and an empty Quote.
+- **Drafts** are keyed by project ID instead of the file's name, size and date.
+- **The other saved state.** Three `localStorage` entries hold one copy per user, so one project's work
+  could be shown in another. They change with the drafts:
+  - `takeoff_state_v2` (the open project's markup, also read by `/table` and `/annotation`) stays a
+    single copy, labelled with its project's ID, and is ignored if that isn't the open project. The
+    open project's draft is saved before another project is opened. One copy per project would fill
+    `localStorage` (about 5 MB for the site), because the markup holds each legend symbol as a PNG;
+  - `takeoff_table_v1` (the Quote) is kept per project, as Stage 20 expects;
+  - `takeoff_current_doc` holds the open project.
+  - `/table` keeps saving to the project it opened with, even if another tab opens a different one.
+  - Price lists, price memory and item types stay per user.
+- **The image cache** (AD-13) keeps several projects' images, and is no longer emptied when a project is
+  created. The oldest entries are removed if the browser runs short of space, and a project's entries
+  when it is deleted.
+- **Existing work:** the draft, Quote and images of the project open before this stage are kept, under
+  its project ID.
+
+**Decisions for step 1** (record them in this stage before writing code):
+
+- **Deleting a project.** *Clear Draft* no longer does it, so without an option in the project list a
+  user couldn't delete a project at all. Recommended: add one, which asks first, because it deletes the
+  only copy of the markup, and also removes the project's draft, Quote and cached images.
+- **Persistent storage** (left open by Stage 13): whether to call `navigator.storage.persist()`.
+  Recommended: no. Images can be downloaded again, and the markup is at no more risk than before until
+  Stage 20 saves it on the server.
+
+**Python files:** none. **AWS resources:** none.
+
+The order of work, tests and checks are still to be written, before the stage starts. They must cover:
+two projects each showing only their own markup and Quote, in the workspace, `/table` and
+`/annotation`; and a change made just before switching project still being there on switching back.
 
 ---
 
@@ -5006,8 +5110,8 @@ if so, `just deploy-access` as `takeoff-admin`.
 
 **SPA changes** (in the SPA repository)
 
-- *Scan legend* sends the boxes to the API and makes legend items from the rows it returns. The SVG
-  drawing for OCR from Stage 17 and `cropCanvasToDataUrl` for symbols are removed.
+- *Scan legend* sends the boxes to the API and makes legend items from the rows it returns. Cutting
+  the names column from the canvas for OCR (Stage 17) and `cropCanvasToDataUrl` for symbols are removed.
 - `src/lib/legend/ocr.ts` and the `tesseract.js` dependency are removed. The SPA no longer uses
   `cdn.jsdelivr.net`.
 - A legend item's symbol is shown from its downloaded PNG. Items saved before this stage, with a
@@ -5072,8 +5176,9 @@ run in GitHub Actions on every pull request.
 | 8.2 | A tab without tokens goes to the sign-in page at `/signin`, which signs in with Cognito, comes back to `/signin`, and gets the site's cookies from `POST /v1/site-cookies`. `npm run dev` serves the sign-in page through a Vite plugin |
 | 8.3 | The app renews the cookies while it is open; sign-out deletes them and the service worker; an account without access also loses the service worker |
 | 10 | Every `localStorage` key and IndexedDB database has the user's `sub` in its name, and old names are deleted at start-up |
-| 17 | *Upload PDF* creates a project and uploads the file to S3; the drawing is shown from SVG images that the server makes and the SPA downloads, once the PDF's status is `ready`. Drafts no longer hold the PDF. Drafts and Quotes are kept per project, and the single `takeoff_state_v2` is labelled with its project |
+| 17 | *Upload PDF* creates a project and uploads the file to S3; the drawing is shown from SVG images that the server makes and the SPA downloads, once the PDF's status is `ready`. Drafts hold the project's ID instead of the PDF. *Clear Draft*, and choosing a different PDF, delete the project. Renaming the job renames the project |
 | 17.1 | A specification is uploaded to the project, and its text comes from the server. pdf.js is gone |
+| 17.2 | Several projects: a project list; *Clear Draft* keeps the project and also clears the Quote; the "Discard the existing draft?" prompt is gone. Drafts and Quotes are kept per project, and the single `takeoff_state_v2` is labelled with its project |
 | 18 | *Scan legend* sends the legend boxes to the API, which returns each row's name and symbol; Tesseract.js is gone |
 
 So `01-loading.test.ts` checks that the workspace is "reachable without signing in", and every other
@@ -5083,7 +5188,7 @@ and `22` when this stage was written) use names that Stage 10 changed. Every tes
 (`loadPdf`) expects it to be rendered in the browser, which Stage 17 stopped. `14-offline.test.ts`
 expects the app to work offline.
 
-**Before this stage:** Stages 17, 17.1 and 18 are complete. Nothing in AWS changes, and the
+**Before this stage:** Stages 17, 17.1, 17.2 and 18 are complete. Nothing in AWS changes, and the
 administrator has nothing to do. Claude has read and write access to the SPA repository.
 
 **How it works**
@@ -5223,7 +5328,7 @@ there on any browser (AP-1, AP-2, DA-4). Some data may stay only in the browser,
 kept both on the server and in the browser: which is still to be decided (DN-28).
 
 **Before this stage:** Stage 19 is complete. Stage 11's API saves and returns a project's data files,
-and since Stage 17 the SPA's drafts are kept per project. Claude has read and write access to the
+and since Stage 17.2 the SPA's drafts are kept per project. Claude has read and write access to the
 SPA repository.
 
 **Where each kind of data is kept.** Each kind of data the SPA saves is kept in one of three ways:
@@ -5235,7 +5340,7 @@ SPA repository.
   (Stage 24).
 - **Server only:** read from the server each time; the browser holds it only in memory.
 
-What the SPA keeps in the browser (from Stage 10's table, with Stage 17's changes; check it again in
+What the SPA keeps in the browser (from Stage 10's table, with the changes of Stages 17 and 17.2; check it again in
 step 1), and a proposal for each. The proposals are for DN-28, not decisions:
 
 | Data | Belongs to | Proposal |
@@ -5274,8 +5379,8 @@ Anything kept in the browser, either way, is still kept per user (Stage 10).
 - **Opening a project** loads its files from the API. An unsaved browser copy that is newer than the
   server's (changes made while the API couldn't be reached) is sent first.
 - **Moving existing work.** The first time a project is opened after this stage, its markup and Quote
-  from the browser are saved to the server, then used from there. Work saved before Stage 17 was
-  already deleted then.
+  from the browser are saved to the server, then used from there. Drafts
+  saved before Stage 17 were moved to projects then.
 - **Deleting a project** already deletes its data files (Stage 9), and the SPA removes its browser
   copy.
 
@@ -5446,8 +5551,10 @@ AWS account affecting each other (AD-14).
   test, smoke for prod).
 - `infra/takeoff_infra/config.py`: final settings for test and prod (retain policies, no test
   client in prod). Custom domains and SES email come in Stage 23.
-- **`project.json`** (AD-43): projects in test and prod are created with one, so no migration is
-  needed there.
+- **`project.json`** (AD-43): projects in test and prod are created with one, and with its `pdfs` list
+  (Stage 17), so no migration is needed there.
+- **Temporary draft migration:** before the SPA is released to test or prod,
+  `src/lib/projects/migrate-dev-drafts.ts` and its call have been removed (Stage 17's follow-up).
 
 **AWS resources**
 
@@ -5734,6 +5841,22 @@ the assumption is given; confirm it, or change the plan. When a decision is made
 - **Automatic detection of symbols** in drawings, to be added later. It runs on the server from the
   uploaded PDF (its vector paths, or a raster made from it at a known DPI), not from the display
   images, so the display format doesn't limit it. Stage 18's legend symbols would be its templates.
+- **Deleting one PDF** from a project, in the API and the SPA (moved out of Stage 17 on 2026-12-22).
+  Until then only a whole project can be deleted. When `DELETE /v1/projects/{id}/pdfs/{fileId}` is
+  built, it must handle:
+  - **An upload link used again** in its 5 minutes after the PDF is deleted, and an upload whose event
+    arrives after the delete. Today the processing Lambda would process the first, and set the PDF's
+    entry back to `ready` for both. Recommended: mark the PDF's entry in `project.json` `deleted` before
+    deleting anything, and keep it; a run that finds it deletes that upload and stops. This changes
+    `common/project_file.py`, the processing Lambda and the failure handler.
+  - **A delete that stopped part way.** With the PDF and status file gone but images left, the file is no
+    longer listed, so trying again must not give 404 while `project.json` still has entries for it. If
+    S3 refuses a delete, the route returns an error, not 204.
+  - **A run that crashes after its PDF was deleted.** The failure handler now changes nothing, so the
+    run's images and `pending` entries would stay, and stop a later project delete from finishing. It
+    must take the entries over and delete the images.
+  - **The order of deletes:** the PDF, then the status file, then the images (Stage 14), then any text
+    (Stage 17.1).
 - An export that keeps the original PDF's vectors, with the markup laid on top on the server. The
   export stays as today's: a JPEG of each page with its marks (Stage 17).
 - The SPA's own features, apart from sign-in, sign-out and API calls (Stage 8). Each later stage's
