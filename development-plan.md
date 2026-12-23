@@ -6,11 +6,11 @@ done. It implements [`high-level-requirements.md`](high-level-requirements.md) a
 decisions in [`architecture/decisions.md`](architecture/decisions.md).
 
 Each stage is deployed to **dev** and its tests pass there before the next stage starts, except
-Stages 4.1 and 4.2 (Google and Facebook sign-in), which are deferred and must be done by Stage 22,
+Stages 4.1 and 4.2 (Google and Facebook sign-in), which are deferred and must be done by Stage 24,
 and Stage 8.1, a spike that leaves nothing deployed and has no automated tests. Two of Stage 14's
 manual checks, the time for 20 real drawings and the images by eye, are done in Stage 14.1, which
 fixes that time: no real drawing could be processed until then.
-The **test** and **prod** environments are set up in Stage 22 (AD-14: all three live in one
+The **test** and **prod** environments are set up in Stage 24 (AD-14: all three live in one
 AWS account).
 
 Decisions that must still be made, and the stage each one blocks, are listed in
@@ -28,7 +28,7 @@ Decisions that must still be made, and the stage each one blocks, are listed in
   `infra/takeoff_infra/config.py` and checked by tests.
 - **AWS account:** `303770518256`, shared by dev, test and prod (AD-14). Set in
   `infra/takeoff_infra/config.py` and checked by tests.
-- **Domain:** until Stage 23, each environment uses its CloudFront default
+- **Domain:** until Stage 25, each environment uses its CloudFront default
   domain (`https://dxxxx.cloudfront.net`) and its Cognito managed-login prefix domain.
 - **Front end:** the SPA lives in another repository, on GitHub. Until Stage 7 the site is a
   placeholder page. Stage 7 adds a GitHub Actions pipeline that deploys the SPA to dev, and Stage 8 adds
@@ -49,13 +49,13 @@ justfile                          # project commands (just): setup, check, deplo
 infra/
   app.py                          # CDK app: builds the stacks for one environment (-c env=dev|test|prod)
   access_app.py                   # CDK app for the account-wide Takeoff-access stack (takeoff-admin only)
-  domain_app.py                   # CDK app for the account-wide Takeoff-domain stack in us-east-1 (takeoff-admin only, Stage 23)
+  domain_app.py                   # CDK app for the account-wide Takeoff-domain stack in us-east-1 (takeoff-admin only, Stage 25)
   cdk.json
   site_keys/                      # <env>.pem: public keys for the site's signed cookies (Stage 8.2)
   takeoff_infra/
     config.py                     # per-environment settings
     access.py                     # IAM managed policies only: Takeoff-cf-exec, Takeoff-boundary, takeoff-devops's policies
-    domain.py                     # hosted zones, CAA records and us-east-1 certificates (Stage 23)
+    domain.py                     # hosted zones, CAA records and us-east-1 certificates (Stage 25)
     stacks/
       site.py                     # S3 site bucket + CloudFront
       data.py                     # S3 data bucket
@@ -110,7 +110,7 @@ Rules:
 - Tests sign in through a **test-only app client** with `ADMIN_USER_PASSWORD_AUTH`. That
   client exists in dev and test only.
 - `conftest.py` **refuses to run the integration suite with `--env prod`**. Prod has its own
-  non-destructive smoke tests (`tests/smoke/`, Stage 22).
+  non-destructive smoke tests (`tests/smoke/`, Stage 24).
 - **UK residency (NF-6)** is checked at every stage: an infra test fails if any stack is not
   pinned to `eu-west-2`, or if any template names another region (in an ARN, a replication
   rule or a cross-region reference), apart from the global services allowed by AD-22.
@@ -819,7 +819,7 @@ holds the accounts and sends the emails, and all its settings are in
    it confirms the account and marks the address as verified.
 3. The user signs in with the email address and password. *Forgot password* emails a reset code.
 
-The same set-up applies to test and prod (Stage 22); Stage 23 changes the sender to SES (AD-27).
+The same set-up applies to test and prod (Stage 24); Stage 25 changes the sender to SES (AD-27).
 
 **Python files**
 
@@ -831,7 +831,7 @@ The same set-up applies to test and prod (Stage 22); Stage 23 changes the sender
     - **Self sign-up on** (`self_sign_up_enabled=True`; CDK's default is off, which would
       break AU-4), with email addresses auto-verified (`auto_verify=AutoVerifiedAttrs(email=True)`).
     - **Email** from Cognito's default sender (`UserPoolEmail.with_cognito()`) in every
-      environment until Stage 23 (AD-27). Email addresses are verified with a **code**
+      environment until Stage 25 (AD-27). Email addresses are verified with a **code**
       (`VerificationEmailStyle.CODE`), and password reset is by email only
       (`AccountRecovery.EMAIL_ONLY`). The default sender allows about 50 emails a day for the
       whole account, so manual sign-up tests should use only a few addresses.
@@ -898,7 +898,7 @@ The same set-up applies to test and prod (Stage 22); Stage 23 changes the sender
       (`StringEquals aws:ResourceTag/takeoff:env prod`), so tests and scripts can't create,
       sign in as or delete prod users, or list them (their email addresses and names are
       personal data). Pool ARNs contain a random ID, so they can't be told apart by name.
-      Stage 22's smoke tests show the deny works on the real prod pool;
+      Stage 24's smoke tests show the deny works on the real prod pool;
     - for `set_idp_secrets.py` (Stage 4.1), on `arn:aws:secretsmanager:eu-west-2:303770518256:secret:takeoff/*`:
       `secretsmanager:CreateSecret`, `secretsmanager:PutSecretValue` and
       `secretsmanager:DescribeSecret`. Not `GetSecretValue`: `takeoff-devops` can write the
@@ -955,7 +955,7 @@ In this order:
    to attach.
 3. `takeoff-devops`: `just deploy dev` creates the `Takeoff-dev-Auth` stack: the User Pool
    (Essentials feature plan), its domain and managed login branding and the two app clients.
-   No SES until Stage 23 (AD-27).
+   No SES until Stage 25 (AD-27).
 4. `just upload-site dev site_placeholder`, so `config.json` gets the sign-in settings and the
    placeholder gets its sign-in.
 5. `just integration dev`.
@@ -1057,7 +1057,7 @@ The redirect URI is Cognito's, not the SPA's `/auth/callback`: Google returns th
 Cognito, which then returns them to the SPA.
 
 1. **Create the project** `Take-off non-prod`, and add a second admin under *IAM & Admin > IAM*
-   (role Owner). The `Take-off` prod project is created in Stage 22.
+   (role Owner). The `Take-off` prod project is created in Stage 24.
 2. **Register the app:** open *Google Auth Platform* in that project and choose *Get started*.
    Enter the app name, the user support email and a contact email, and choose the audience
    *External*.
@@ -1088,7 +1088,7 @@ Until then Google shows `redirect_uri_mismatch`.
   reads a reference only when the resource it is in changes, so a reference to "the current
   version" would leave Cognito with the old secret after a rotation. A new version ID changes
   the template, so the next deploy updates the provider. An environment with no entry yet (test
-  and prod before Stage 22) still synthesises, with a placeholder version, but `deploy.py`
+  and prod before Stage 24) still synthesises, with a placeholder version, but `deploy.py`
   refuses to deploy it. Cognito returns the client secret to anyone allowed
   `DescribeIdentityProvider`; `takeoff-devops` isn't given that action.
 - `scripts/ops/set_idp_secrets.py` and a `just set-idp-secrets <env> <provider>` recipe: stores
@@ -1160,7 +1160,7 @@ In this order:
   list isn't needed when an app requests only `openid`, `email` and `profile`, which is all
   Take-off requests, so the sign-in will probably succeed. If it does, the list doesn't keep the
   public out of dev and test. People who aren't approved in that environment
-  can sign in but can't use the API, which limits what that exposes. Before Stage 22, either
+  can sign in but can't use the API, which limits what that exposes. Before Stage 24, either
   accept that and correct AD-29, or restrict sign-in itself (for example with a pre sign-up
   Lambda trigger), and record the decision.
 
@@ -1189,7 +1189,7 @@ differ. Use these values:
 1. **Create the prod app** `Take-off`: choose *Create App*, enter the name and a contact email,
    and pick the use case *Authenticate and request data from users with Facebook Login*. Choose
    the organisation's business portfolio if it has one. Leave the app in Development mode; Live
-   mode, business verification and app review are Stage 22 tasks. Add a second admin under the
+   mode, business verification and app review are Stage 24 tasks. Add a second admin under the
    app's roles (in Business Manager if the app is connected to a portfolio).
 2. **Create the dev test app:** in the prod app's dashboard, open the app selection menu at the
    top left, choose *Create Test App* and name it `Take-off dev`. It copies the prod app's
@@ -1410,7 +1410,7 @@ This comes before Stage 9, so that no route that reads or writes user data exist
 
 **Before this stage:** Stage 5 is deployed to dev. Stages 4.1 and 4.2 aren't needed. `takeoff-admin` is
 available for step 2. The administrator has nothing to do for dev; their own permissions on prod's
-table (below) are needed by Stage 22. Tell the front-end team what a refused user sees (below): the
+table (below) are needed by Stage 24. Tell the front-end team what a refused user sees (below): the
 403 and 503 responses, and that neither may send the user back to sign-in.
 
 **The table.** One per environment, `takeoff-<env>-users`, with string keys `pk` and `sk`:
@@ -1714,7 +1714,7 @@ This stage changes how the SPA is built and hosted, not what it does. Stage 8 co
 and the API.
 
 **Scope.** The pipeline deploys the SPA only, and only to dev (AD-36). How the SPA reaches test and
-prod is decided for Stage 22 (DN-27). The server side is still deployed with `just deploy` (DN-19).
+prod is decided for Stage 24 (DN-27). The server side is still deployed with `just deploy` (DN-19).
 
 **Until Stage 8 is done:**
 
@@ -1848,7 +1848,7 @@ No test user, token or other credential is put in GitHub.
     isn't set, so `_app/version.json` shows which commit is live. The service worker's cache name uses
     it too;
   - a new `src/routes/+layout.ts` with `export const ssr = false` (client-side rendering only);
-  - `src/app.html`: `<meta name="robots" content="noindex">`, as on the placeholder, until Stage 23.
+  - `src/app.html`: `<meta name="robots" content="noindex">`, as on the placeholder, until Stage 25.
     `robots.txt` stays as it is: crawlers must be able to read the page to see `noindex`;
   - the adapter, its fallback and the base path are already right.
 
@@ -1977,7 +1977,7 @@ checks pass. `site_placeholder/` was deleted in `take-off-backend` commit `79e28
 API already deployed: users sign in and out with Cognito (Stage 4), and the SPA calls the API with their
 access token (Stage 5) and handles users who aren't authorised (Stage 6).
 
-Stages 9 to 22 can then be tried in the real SPA as their API routes are added.
+Stages 9 to 24 can then be tried in the real SPA as their API routes are added.
 
 **Before this stage:** Stage 7 is done, so merging to the SPA's `main` deploys it to dev. No
 administrator, `just deploy-access` or `just deploy` is needed. Stages 4.1 and 4.2 aren't needed: managed
@@ -1986,9 +1986,9 @@ login shows the Google and Facebook buttons once they are switched on.
 The manual checks need two email accounts in dev's User Pool: one approved with `just allow-user dev
 <email>`, and one that isn't approved. Each tester signs in in their own browser profile.
 
-**Working offline is not possible from this stage until Stage 24 (AD-38).** Since Stage 7 the SPA
+**Working offline is not possible from this stage until Stage 26 (AD-38).** Since Stage 7 the SPA
 has worked offline, but from this stage it needs the network to start and to stay signed in. This is
-accepted; Stage 24 explains why and brings offline use back.
+accepted; Stage 26 explains why and brings offline use back.
 
 **The SPA repository** (checked again on 2026-12-03, at `main` commit `2d49e6f`; Stage 7 has the full
 review):
@@ -2143,7 +2143,7 @@ In this order:
     again.
   - Leave the app open for more than an hour, then use it: it refreshes and the call succeeds.
 - The SPA's existing features still work for a signed-in user (the list in Stage 7's checks, apart
-  from working offline, which waits for Stage 24).
+  from working offline, which waits for Stage 26).
 
 ---
 
@@ -2494,7 +2494,7 @@ In this order:
 - `npm run dev`, with `config.json` from `just site-config dev`: sign-in through
   `http://localhost:5173/signin` works.
 - The SPA's existing features still work for a signed-in user (the list in Stage 7's checks, apart
-  from working offline, which waits for Stage 24).
+  from working offline, which waits for Stage 26).
 
 ---
 
@@ -2659,7 +2659,7 @@ In this order:
 - A new tab opened on a deep link while signed in elsewhere goes through sign-in, usually without
   asking again, and reaches that page.
 - The SPA's existing features still work for a signed-in user (the list in Stage 7's checks, apart
-  from working offline, which waits for Stage 24).
+  from working offline, which waits for Stage 26).
 
 ---
 
@@ -2851,7 +2851,7 @@ In this order:
 - Two tabs, signed in as A and B (sign in as A in one tab, then in a second tab sign out and sign in as
   B; the first tab keeps A's tokens): each shows only its own user's work.
 - The SPA's existing features still work for a signed-in user (the list in Stage 7's checks, apart
-  from working offline, which waits for Stage 24).
+  from working offline, which waits for Stage 26).
 
 ---
 
@@ -2866,7 +2866,7 @@ In this order:
 **Python files**
 
 - `lambdas/api/data_files.py`: `GET` and `PUT /v1/projects/{id}/data/{name}`.
-  - The allowed names are those with a schema: `takeoff` and `quote` (the files Stage 20 uses). Any
+  - The allowed names are those with a schema: `takeoff` and `quote` (the files Stage 22 uses). Any
     other name, including one such as `../x`, gives 400.
   - A body over 1 MB (1,048,576 bytes) gives 413. A body that isn't JSON, or isn't a JSON object,
     gives 400.
@@ -3051,7 +3051,7 @@ first measurements are in [`.reports/pdf-rendering-options.md`](.reports/pdf-ren
 
 **What the images are for.** The SVGs are only for display. Everything else is taken from the PDF,
 which stays on the server: legend reading (Stage 18), reading specifications (Stage
-17.1), and symbol detection when it is added. (The marked-up PDF is exported from the images, Stage
+19), and symbol detection when it is added. (The marked-up PDF is exported from the images, Stage
 17.)
 
 **Before this stage:** Stage 12 is complete, so the test PDFs can be made (`just make-test-pdfs`).
@@ -3330,14 +3330,15 @@ say little.
     rest. A site's storage is "best effort" unless it asks for persistent storage
     (`navigator.storage.persist()`), and best-effort storage can be cleared all at once when the
     disk is short of space; the drawings are then downloaded again, which costs time, not data.
-    Stage 17.2 decides whether to ask.
+    Stage 20 decides whether to ask.
   - **Keeping it zipped** would cut the cache to about a sixth: the SVG saved as a gzip file
     without `Content-Encoding`, so the browser keeps it as downloaded, and unzipped by the SPA
     (`DecompressionStream`) each time it is drawn. That costs a little time on every open, and
     isn't needed at these sizes.
   - **The cache saves downloading, not drawing.** A page opened from the cache is still read and
     drawn at 288 DPI each time (4.6–5.0 s on `2403-12-C…`, *Drawing in the browser*, above). Keeping
-    the drawn canvas instead would be about 260 MB a page for A1, too large to keep.
+    every drawn canvas instead would be about 260 MB a page for A1, too large. (Changed 2026-12-23:
+    the most recent are kept in memory, up to 500 MB: AD-44.)
   - **So AD-13's cache is enough** (DN-12): downloads are already cheap (above), and the cache
     mostly saves waiting on slow connections.
 
@@ -3667,7 +3668,7 @@ cover the whole system, not just the Lambda:
   of each (its status has the runs).
 - **Event delivery:** AWS says notifications usually arrive in seconds but "can sometimes take a minute
   or longer", and gives no maximum. If delivery takes more than its allowance, a long run can miss NF-4,
-  whatever the timeout is. The total time is logged, and Stage 21 adds an alarm.
+  whatever the timeout is. The total time is logged, and Stage 23 adds an alarm.
 - **Cold start:** Lambda limits starting a function (its *init* phase) to 10 seconds, and the function's
   timeout doesn't include it. A start that takes longer is tried again inside the 90 seconds.
 - **The run:** the handler stops when **10 seconds** are left before the timeout, to write
@@ -3738,7 +3739,7 @@ the event's** (`head_object` on the key without a version gives 404, a delete ma
   images listed under `images/{fileId}/`, writes no status, and stops.
 - A page saved between the delete and the run's next check or write is deleted then, so nothing is
   left behind, unless the run is stopped by its timeout in between: Stage 15 writes no status for a
-  deleted file, and the page is left (Stage 21 can report such images, which have no status file).
+  deleted file, and the page is left (Stage 23 can report such images, which have no status file).
 - A delete of one file, when it is built, removes the PDF first, then the status file, then the images (those
   `project.json` lists), so a run that saves a page after that list is read always finds the
   status file gone afterwards. A project delete removes all of them at once, which the checks above
@@ -4097,7 +4098,7 @@ less to spare than the plan's first choice, **3 pages at once at 6,144 MB** (abo
 30–35 s), which is used once the quota is raised. Memory isn't the limit: one page used at most
 322 MB in Stage 13 and the whole run at most 446 MB in Stage 14, so 3 pages at once need well under
 2 GB. Lambda bills memory × time, so a run three times as fast at three times the memory costs about
-the same. **Finding the cheapest memory and number of pages at once is left to Stage 21** (Power
+the same. **Finding the cheapest memory and number of pages at once is left to Stage 23** (Power
 Tuning); this stage only makes the time fit.
 
 **How the pages are rendered**
@@ -4195,7 +4196,7 @@ In this order:
   has an `Init Duration`). Each must reach `ready` within the 80 seconds of run time, with time
   to spare. If it doesn't, the 3,008 MB quota leaves no room to raise the memory: record the
   times, and choose between waiting for the quota to be raised and splitting a PDF's pages across
-  several Lambda runs. The cheapest setting will be determined in Stage 21 (Monitoring, limits and tuning).
+  several Lambda runs. The cheapest setting will be determined in Stage 23 (Monitoring, limits and tuning).
 - `pages-20.pdf` warm and cold: compare with Stage 14's times.
 - The most memory used (the `REPORT` line's `Max Memory Used`) stays well under 3,008 MB.
 - **The images by eye** (moved from Stage 14, where no real drawing was processed): once the
@@ -4296,7 +4297,7 @@ fails on 3 times goes to the dead-letter queue.
   destination (added to the event invoke config that `retry_attempts=0` already makes), encrypted
   with SQS-managed keys (SSE-SQS, so no KMS key or permissions); a dead-letter queue for the failure
   queue (after 3 receives), keeping messages for **14 days** (the most SQS allows; the default
-  4 days could lose a record over a long weekend before Stage 21's alarm exists). The queues are
+  4 days could lose a record over a long weekend before Stage 23's alarm exists). The queues are
   named `takeoff-<env>-processing-failures` and `takeoff-<env>-processing-failures-dlq`, so the
   policies below can name them. Stack outputs `FailureQueueUrl` and `FailureDlqUrl`, for the
   integration test (`ProcessingFunctionName` is already output, from Stage 14).
@@ -4495,8 +4496,12 @@ In this order:
 request #303, merged as `9aedcfc`); `just integration dev`, the SPA's `check` and the manual / sanity
 checks pass, and every project on dev has its `pdfs` list. The migration script has been removed from
 `take-off-backend` (step 6, commit `d810922`). Still to remove, once no old drafts are left and before
-Stage 22: `src/lib/projects/migrate-dev-drafts.ts` in the SPA (*Temporary: drafts saved during
+Stage 24: `src/lib/projects/migrate-dev-drafts.ts` in the SPA (*Temporary: drafts saved during
 development*).
+
+**Added after the stage** (2026-12-23; SPA pull request #304, merged as `24e2e4c`): recently drawn pages
+are kept in memory, so returning to one shows it at once, with no preview (AD-44; *Showing a page*,
+below).
 
 **Goal:** the SPA uploads every drawing PDF to the server and shows the images the server made from
 it. No drawing PDF is opened or kept in the browser (DA-4, DA-7, DA-8).
@@ -4505,9 +4510,9 @@ it. No drawing PDF is opened or kept in the browser (DA-4, DA-7, DA-8).
 in the browser, it uploads it to a project instead. Where it now deletes a saved PDF, it deletes the
 project instead. Where it now draws from the PDF, it draws from the server's images. As now, a user
 has one drawing PDF open at a time, so the SPA uses one project at a time, with one PDF. Working with
-several projects is Stage 17.2.
+several projects is Stage 20.
 
-**Specifications are Stage 17.1.** Until then `/specification` works as now: it opens a file chosen on
+**Specifications are Stage 19.** Until then `/specification` works as now: it opens a file chosen on
 the user's computer and reads its text with pdf.js, in the browser. That is the only exception to
 this goal, and the only use of pdf.js left after this stage.
 
@@ -4524,7 +4529,7 @@ has read and write access to the SPA repository.
 | Export the marked-up PDF | pdf.js renders each page with its count marks and annotations onto a canvas of 4 pixels per point (288 DPI, the markup's coordinates), which is saved as a JPEG; pdf-lib puts the JPEGs into a new PDF, one page each. `/table` and `/annotation` export too, from the PDF in the saved draft (`downloadPdfFromStorage`) | `src/lib/pdf/exportPdf.ts` |
 | Save the drawing | The draft in IndexedDB holds the PDF's bytes with its markup, under an ID made from the file's name, size and date (`saveDraft`) | `src/lib/persist.ts`, `src/routes/+page.svelte` |
 | Delete the drawing | `deleteDraft`, called in two places: *Clear Draft*, and choosing a different PDF, after the "Discard the existing draft?" prompt | `src/routes/+page.svelte` |
-| Read a specification | Not changed by this stage (Stage 17.1) | `src/lib/pdf/extract-text.ts`, `/specification` |
+| Read a specification | Not changed by this stage (Stage 19) | `src/lib/pdf/extract-text.ts`, `/specification` |
 
 **What changes for users**
 
@@ -4594,6 +4599,10 @@ has read and write access to the SPA repository.
     preview (8 canvas pixels to each of its pixels). Its size is rounded up to whole pixels, so it can be
     up to 2 points larger than the page (1.45 measured on A3), inside page size detection's 3 points.
   - If a page can't be loaded, the page shows an error with *Try again*.
+  - **Drawn pages are kept in memory** (AD-44, added 2026-12-23), up to 500 MB, dropping the least
+    recently used first (`src/lib/pdf/drawn-pages.ts`). Returning to one shows it at once, without its
+    preview. They stay while the user is on `/table`, `/annotation` or `/specification`, and are freed
+    by *Clear Draft*, by choosing a different PDF, and when the tab is reloaded or closed.
 - **The API's limit** (AD-24: 2 requests per second and 10 burst, shared by everyone using the
   environment). A page's links are asked for only when the page is shown or an export reaches it, one
   page at a time, and the API client already retries a 429, so no request queue is needed.
@@ -4650,7 +4659,7 @@ has read and write access to the SPA repository.
   most one project: about 55 MB for 20 average pages, and about 260 MB for 20 of the most complex.
 - A cache error is treated as "not cached". If a draft can't be saved because the browser's storage is
   full, the SPA empties the cache and tries again, because the markup matters more.
-- It is kept across sign-out. The oldest entries aren't removed one by one; Stage 17.2 adds that.
+- It is kept across sign-out. The oldest entries aren't removed one by one; Stage 20 adds that.
 
 **Temporary: drafts saved during development.** Drafts saved before this stage hold a PDF and no
 project. When one is opened, the SPA uploads its PDF as if it had just been selected, gives the
@@ -4667,7 +4676,7 @@ project the draft's job name, and keeps the markup.
   `TEMPORARY: migrates drafts saved during development, which hold PDF bytes. Remove once no such
   drafts are left.`
 - **Follow-up:** remove the file, its tests and the call once no such drafts are left, and before Stage
-  22 sets up test and prod, whose users never have any.
+  24 sets up test and prod, whose users never have any.
 
 **The `pdfs` list in `project.json`**
 
@@ -4688,8 +4697,8 @@ project the draft's job name, and keeps the markup.
   the API or a Lambda would be incomplete, and the script would then skip the project.
 
 **What this doesn't do.** The markup (legend, marks, measurements, areas, annotations and the Quote)
-is still kept only in the browser: Stage 20 saves it to the server. Legend scanning still runs in the
-browser until Stage 18. Working offline still waits for Stage 24. One PDF can't be deleted without its
+is still kept only in the browser: Stage 22 saves it to the server. Legend scanning still runs in the
+browser until Stage 18. Working offline still waits for Stage 26. One PDF can't be deleted without its
 project (*Not covered by this plan*).
 
 **SPA changes** (in the SPA repository)
@@ -4831,185 +4840,7 @@ In this order:
 - The specification page still opens and reads a PDF from the computer, as before.
 - Sign in as another user in the same browser: they don't see the first user's drawing.
 - The SPA's existing features still work for a signed-in user (the list in Stage 7's checks, apart
-  from working offline, which waits for Stage 24).
-
----
-
-## Stage 17.1: Read specifications on server
-
-**Status: not started.**
-
-**Goal:** specification PDFs are uploaded to the project and their text is read on the server, so no
-PDF is opened in the browser at all, and pdf.js is removed from the SPA.
-
-**Before this stage:** Stage 17 is complete: the SPA uploads a drawing to a project, and polls for
-its status. Claude has read and write access to the SPA repository.
-
-**How it works now** (SPA `main` at `ecf7177`; check it again in step 1): `/specification` opens a PDF
-from the user's computer, pdf.js extracts each page's text (`src/lib/pdf/extract-text.ts`), and the
-page shows it for searching and highlighting. The text of a page is one line, its pieces joined with
-spaces. Nothing is saved: a reload empties the page. There is no page limit.
-
-**How it works after this stage**
-
-- **Upload.** A specification is uploaded to the open project as a drawing is (Stage 12), marked as a
-  specification. The SPA polls for its status, as for a drawing (Stage 17).
-- **Reading the text.** The processing Lambda extracts the text with Poppler's `pdftotext` instead of
-  making images, and saves it as `text/{fileId}.json`: a JSON list with one string per page. Line breaks
-  and repeated spaces become single spaces, as in the text pdf.js gives now, so a search still finds
-  words that were on two lines.
-- **Showing it.** The SPA gets a short-lived link to the text from the API and downloads it. The page
-  lists the project's specifications, so one can be opened again without another upload. A
-  specification with no text (a scan) shows the same message as now. Search, highlights and zoom are
-  unchanged, and highlights are still not saved.
-- **Drawings and specifications are kept apart:** a specification is never offered as a drawing in the
-  workspace, nor a drawing on the specification page. A specification is a second PDF in the project's
-  `pdfs` list, so the workspace, which uses the first PDF (Stage 17), must use the first **drawing**.
-
-**Decisions for step 1** (record them in this stage before writing code):
-
-- **How a specification is marked.** Recommended: `kind` in the upload request, `drawing` (the default)
-  or `specification`, kept as the PDF's metadata (`x-amz-meta-kind`), which the presigned POST fixes as
-  it does the file name. The processing Lambda reads it with the PDF, and copies it into
-  `status.json`, so a failed file whose PDF was deleted keeps its kind. `GET /v1/projects/{id}` returns
-  it for each file. A PDF without it is a drawing.
-- **The page limit.** DA-6 allows 20 pages, but specifications are often longer, and extracting text is
-  much quicker than making images. Recommended: a higher limit for specifications, set from the time
-  measured on a long one; update DA-6 with it. The 20 MB limit stays.
-- **No project open.** Recommended: the specification page asks the user to upload a drawing first,
-  because the SPA uses one project at a time, made for its drawing (Stage 17).
-- **What *Clear Draft* does to specifications.** In the workspace it deletes the project (Stage 17), and
-  so its specifications too. Decide whether that is acceptable until Stage 17.2, which stops it.
-
-**Python files** (in `take-off-backend`)
-
-- `lambdas/common/keys.py`: `text_key(sub, project_id, file_id)`.
-- `lambdas/api/pdfs.py`: `kind` in the upload request (400 for any other value) and in the presigned
-  POST's fields and conditions.
-- `lambdas/api/project_store.py`: each file's `kind` in the project's details. Deleting a
-  project needs no change: it deletes every file `project.json` lists.
-- `lambdas/api/texts.py`: `GET /v1/projects/{id}/text/{fileId}` returns a 5-minute link to the text, as
-  `images.py` does for images (Stage 16), with `Cache-Control: no-store`. 404 for another user's
-  project, an invalid `fileId`, or no text file.
-- `lambdas/processing/render.py`: `extract_text(pdf, timeout)`, which runs `pdftotext` and returns one
-  string per page. `lambdas/processing/handler.py`: for a specification, checks its page limit, extracts
-  and saves the text, then writes `ready` with the page count. The text file is added to `project.json`
-  as `pending` before it is written and set to `ready` after, as the images are. On `failed`, or if the
-  file was deleted meanwhile, the text and its entry are removed.
-- `lambdas/failure_handler/handler.py`: keeps `kind` in the `failed` status it writes, and takes over
-  and deletes the text file as it does the images. Whether the text exists comes from a listing, as for
-  images.
-- `scripts/dev/make_test_pdfs.py`: a specification fixture, longer than 20 pages, with known text on
-  each page.
-
-**AWS resources:** none new, but two roles change in `stacks/processing.py`, in this environment's
-bucket only:
-
-- the processing Lambda may write and delete `users/*/projects/*/text/*`;
-- the failure handler may delete it.
-
-Both need the delete, because either can finish a project's delete (AD-43). The API Lambda's access to
-`users/*` already covers it.
-
-**SPA changes** (in the SPA repository)
-
-- `/specification`: uploads to the project, shows the waiting and failure states, lists the project's
-  specifications, and shows the text from the server.
-- The projects module (`src/lib/projects/`): `kind`, and the text link.
-- `src/lib/pdf/extract-text.ts`: `extractPdfText` removed; `hasExtractableText` stays.
-- `package.json`: `pdfjs-dist` removed.
-- `docs/requirements.md` and `docs/validation-rules.md` (Specification Page), `README.md` and
-  `CLAUDE.md` (pdf.js no longer used).
-
-In this order:
-
-1. Check *How it works now* against the SPA's `main`. Settle the decisions and write them in this stage.
-2. `take-off-backend`: the changes above with their tests; `just check`; commit and push;
-   `just deploy dev`. Update `architecture/data-design.md` in `theserver` (the `text/` folder, `kind`,
-   the page limit and the new route).
-3. In the SPA repository, on a branch: the changes above and their tests. Open a pull request, which
-   runs `check`, and merge it when it passes. The push to `main` deploys the SPA to dev.
-4. `just integration dev`, then the manual / sanity checks below.
-
-**Automated tests**
-
-- SPA unit tests (Vitest, run by `check`), with the API and S3 stubbed: a specification is uploaded with
-  its kind, and its text shown when `ready`; `failed` shows its reason; a specification with no text
-  shows the message; specifications aren't offered as drawings, nor drawings as specifications; no code
-  imports `pdfjs-dist`, and `package.json` doesn't list it.
-- Unit (`take-off-backend`): the upload's `kind` is in the presigned POST and the project's details, and
-  an unknown one gives 400; the processing Lambda writes a specification's text, one string per page
-  (an empty one for a page with no text), and no images; a drawing still gets images and no text; the
-  page limit of each kind; a crashed run leaves no text or entry; the text route's link and its 404s;
-  deleting its project deletes its text.
-- Infra: the two roles have exactly the access above.
-- Integration (`take-off-backend`, `tests/integration/test_specification.py`): upload the specification
-  fixture; it reaches `ready`, and its text link returns each page's text, from the site's origin too;
-  the second test user gets 404; deleting the project leaves nothing under its `pdf/`, `images/` and
-  `text/` keys.
-
-**Manual / sanity checks**
-
-- Open a real specification and compare it with the version before this stage: the words are the same,
-  in much the same order (Poppler and pdf.js can order columns and tables differently), and a search
-  finds the same phrases.
-- The browser's network panel shows no PDF downloaded, and no pdf.js file.
-- Reload, and open the specification again from the project's list, without another upload.
-
----
-
-## Stage 17.2: Several projects in the SPA
-
-**Status: not started.** Moved out of Stage 17 on 2026-12-22, to keep that stage's changes to the SPA
-small.
-
-**Goal:** a user can keep several projects, each with its own drawing, markup and Quote, and open any
-of them.
-
-**Before this stage:** Stages 17 and 17.1 are complete: the SPA uploads drawings and specifications to
-one project at a time, and deletes that project when its draft is cleared or replaced.
-
-**How it works after this stage**
-
-- **A project list** (`GET /v1/projects`) lets the user open one of their projects. The workspace shows
-  which is open, and the last one opened is remembered per user, through the storage module. If it no
-  longer exists (404), it is forgotten and the list is shown.
-- **Uploading a PDF** always creates a new project, and leaves the others alone, so the "Discard the
-  existing draft?" prompt goes. Choosing the same PDF again also creates a new project.
-- **Clear Draft** (decided 2026-12-22) deletes the open project's markup and its Quote from the browser,
-  and closes the project. The project, its name, its PDF and its images stay on the server, so opening
-  it again shows the drawing with no markup and an empty Quote.
-- **Drafts** are keyed by project ID instead of the file's name, size and date.
-- **The other saved state.** Three `localStorage` entries hold one copy per user, so one project's work
-  could be shown in another. They change with the drafts:
-  - `takeoff_state_v2` (the open project's markup, also read by `/table` and `/annotation`) stays a
-    single copy, labelled with its project's ID, and is ignored if that isn't the open project. The
-    open project's draft is saved before another project is opened. One copy per project would fill
-    `localStorage` (about 5 MB for the site), because the markup holds each legend symbol as a PNG;
-  - `takeoff_table_v1` (the Quote) is kept per project, as Stage 20 expects;
-  - `takeoff_current_doc` holds the open project.
-  - `/table` keeps saving to the project it opened with, even if another tab opens a different one.
-  - Price lists, price memory and item types stay per user.
-- **The image cache** (AD-13) keeps several projects' images, and is no longer emptied when a project is
-  created. The oldest entries are removed if the browser runs short of space, and a project's entries
-  when it is deleted.
-- **Existing work:** the draft, Quote and images of the project open before this stage are kept, under
-  its project ID.
-
-**Decisions for step 1** (record them in this stage before writing code):
-
-- **Deleting a project.** *Clear Draft* no longer does it, so without an option in the project list a
-  user couldn't delete a project at all. Recommended: add one, which asks first, because it deletes the
-  only copy of the markup, and also removes the project's draft, Quote and cached images.
-- **Persistent storage** (left open by Stage 13): whether to call `navigator.storage.persist()`.
-  Recommended: no. Images can be downloaded again, and the markup is at no more risk than before until
-  Stage 20 saves it on the server.
-
-**Python files:** none. **AWS resources:** none.
-
-The order of work, tests and checks are still to be written, before the stage starts. They must cover:
-two projects each showing only their own markup and Quote, in the workspace, `/table` and
-`/annotation`; and a change made just before switching project still being there on switching back.
+  from working offline, which waits for Stage 26).
 
 ---
 
@@ -5077,7 +4908,7 @@ server has the PDF the user is marking up.
   images (DN-29).
 - **Symbols** are saved as PNG files in the project's folder, and the API returns a short-lived link
   to each (as for images, Stage 16). The SPA downloads each once and keeps it in the browser (AD-13).
-  Legend items refer to their symbol by name, so the markup stays small enough for Stage 20's 1 MB
+  Legend items refer to their symbol by name, so the markup stays small enough for Stage 22's 1 MB
   data files (DN-29).
 - **What stays in the SPA:** drawing the boxes, the split line and adjusting rows; numbering repeated
   names, matching item types; and the re-scan plan and its warning. A failed scan shows an error and
@@ -5160,7 +4991,189 @@ if so, `just deploy-access` as `takeoff-admin`.
 
 ---
 
-## Stage 19: Update end-to-end tests
+## Stage 19: Read specifications on server
+
+**Status: not started.**
+
+**Goal:** specification PDFs are uploaded to the project and their text is read on the server, so no
+PDF is opened in the browser at all, and pdf.js is removed from the SPA.
+
+**Before this stage:** Stages 17 and 18 are complete: the SPA uploads a drawing to a project, and
+polls for its status. Claude has read and write access to the SPA repository.
+
+**How it works now** (SPA `main` at `ecf7177`; check it again in step 1): `/specification` opens a PDF
+from the user's computer, pdf.js extracts each page's text (`src/lib/pdf/extract-text.ts`), and the
+page shows it for searching and highlighting. The text of a page is one line, its pieces joined with
+spaces. Nothing is saved: a reload empties the page. There is no page limit.
+
+**How it works after this stage**
+
+- **Upload.** A specification is uploaded to the open project as a drawing is (Stage 12), marked as a
+  specification. The SPA polls for its status, as for a drawing (Stage 17).
+- **Reading the text.** The processing Lambda extracts the text with Poppler's `pdftotext` instead of
+  making images, and saves it as `text/{fileId}.json`: a JSON list with one string per page. Line breaks
+  and repeated spaces become single spaces, as in the text pdf.js gives now, so a search still finds
+  words that were on two lines.
+- **Showing it.** The SPA gets a short-lived link to the text from the API and downloads it. The page
+  lists the project's specifications, so one can be opened again without another upload. A
+  specification with no text (a scan) shows the same message as now. Search, highlights and zoom are
+  unchanged, and highlights are still not saved.
+- **Drawings and specifications are kept apart:** a specification is never offered as a drawing in the
+  workspace, nor a drawing on the specification page. A specification is a second PDF in the project's
+  `pdfs` list, so the workspace, which uses the first PDF (Stage 17), must use the first **drawing**.
+
+**Decisions for step 1** (record them in this stage before writing code):
+
+- **How a specification is marked.** Recommended: `kind` in the upload request, `drawing` (the default)
+  or `specification`, kept as the PDF's metadata (`x-amz-meta-kind`), which the presigned POST fixes as
+  it does the file name. The processing Lambda reads it with the PDF, and copies it into
+  `status.json`, so a failed file whose PDF was deleted keeps its kind. `GET /v1/projects/{id}` returns
+  it for each file. A PDF without it is a drawing.
+- **The page limit.** DA-6 allows 20 pages, but specifications are often longer, and extracting text is
+  much quicker than making images. Recommended: a higher limit for specifications, set from the time
+  measured on a long one; update DA-6 with it. The 20 MB limit stays.
+- **No project open.** Recommended: the specification page asks the user to upload a drawing first,
+  because the SPA uses one project at a time, made for its drawing (Stage 17).
+- **What *Clear Draft* does to specifications.** In the workspace it deletes the project (Stage 17), and
+  so its specifications too. Decide whether that is acceptable until Stage 20, which stops it.
+
+**Python files** (in `take-off-backend`)
+
+- `lambdas/common/keys.py`: `text_key(sub, project_id, file_id)`.
+- `lambdas/api/pdfs.py`: `kind` in the upload request (400 for any other value) and in the presigned
+  POST's fields and conditions.
+- `lambdas/api/project_store.py`: each file's `kind` in the project's details. Deleting a
+  project needs no change: it deletes every file `project.json` lists.
+- `lambdas/api/texts.py`: `GET /v1/projects/{id}/text/{fileId}` returns a 5-minute link to the text, as
+  `images.py` does for images (Stage 16), with `Cache-Control: no-store`. 404 for another user's
+  project, an invalid `fileId`, or no text file.
+- `lambdas/processing/render.py`: `extract_text(pdf, timeout)`, which runs `pdftotext` and returns one
+  string per page. `lambdas/processing/handler.py`: for a specification, checks its page limit, extracts
+  and saves the text, then writes `ready` with the page count. The text file is added to `project.json`
+  as `pending` before it is written and set to `ready` after, as the images are. On `failed`, or if the
+  file was deleted meanwhile, the text and its entry are removed.
+- `lambdas/failure_handler/handler.py`: keeps `kind` in the `failed` status it writes, and takes over
+  and deletes the text file as it does the images. Whether the text exists comes from a listing, as for
+  images.
+- `scripts/dev/make_test_pdfs.py`: a specification fixture, longer than 20 pages, with known text on
+  each page.
+
+**AWS resources:** none new, but two roles change in `stacks/processing.py`, in this environment's
+bucket only:
+
+- the processing Lambda may write and delete `users/*/projects/*/text/*`;
+- the failure handler may delete it.
+
+Both need the delete, because either can finish a project's delete (AD-43). The API Lambda's access to
+`users/*` already covers it.
+
+**SPA changes** (in the SPA repository)
+
+- `/specification`: uploads to the project, shows the waiting and failure states, lists the project's
+  specifications, and shows the text from the server.
+- The projects module (`src/lib/projects/`): `kind`, and the text link.
+- `src/lib/pdf/extract-text.ts`: `extractPdfText` removed; `hasExtractableText` stays.
+- `package.json`: `pdfjs-dist` removed.
+- `docs/requirements.md` and `docs/validation-rules.md` (Specification Page), `README.md` and
+  `CLAUDE.md` (pdf.js no longer used).
+
+In this order:
+
+1. Check *How it works now* against the SPA's `main`. Settle the decisions and write them in this stage.
+2. `take-off-backend`: the changes above with their tests; `just check`; commit and push;
+   `just deploy dev`. Update `architecture/data-design.md` in `theserver` (the `text/` folder, `kind`,
+   the page limit and the new route).
+3. In the SPA repository, on a branch: the changes above and their tests. Open a pull request, which
+   runs `check`, and merge it when it passes. The push to `main` deploys the SPA to dev.
+4. `just integration dev`, then the manual / sanity checks below.
+
+**Automated tests**
+
+- SPA unit tests (Vitest, run by `check`), with the API and S3 stubbed: a specification is uploaded with
+  its kind, and its text shown when `ready`; `failed` shows its reason; a specification with no text
+  shows the message; specifications aren't offered as drawings, nor drawings as specifications; no code
+  imports `pdfjs-dist`, and `package.json` doesn't list it.
+- Unit (`take-off-backend`): the upload's `kind` is in the presigned POST and the project's details, and
+  an unknown one gives 400; the processing Lambda writes a specification's text, one string per page
+  (an empty one for a page with no text), and no images; a drawing still gets images and no text; the
+  page limit of each kind; a crashed run leaves no text or entry; the text route's link and its 404s;
+  deleting its project deletes its text.
+- Infra: the two roles have exactly the access above.
+- Integration (`take-off-backend`, `tests/integration/test_specification.py`): upload the specification
+  fixture; it reaches `ready`, and its text link returns each page's text, from the site's origin too;
+  the second test user gets 404; deleting the project leaves nothing under its `pdf/`, `images/` and
+  `text/` keys.
+
+**Manual / sanity checks**
+
+- Open a real specification and compare it with the version before this stage: the words are the same,
+  in much the same order (Poppler and pdf.js can order columns and tables differently), and a search
+  finds the same phrases.
+- The browser's network panel shows no PDF downloaded, and no pdf.js file.
+- Reload, and open the specification again from the project's list, without another upload.
+
+---
+
+## Stage 20: Several projects in the SPA
+
+**Status: not started.** Moved out of Stage 17 on 2026-12-22, to keep that stage's changes to the SPA
+small.
+
+**Goal:** a user can keep several projects, each with its own drawing, markup and Quote, and open any
+of them.
+
+**Before this stage:** Stages 17 to 19 are complete: the SPA uploads drawings and specifications to
+one project at a time, and deletes that project when its draft is cleared or replaced.
+
+**How it works after this stage**
+
+- **A project list** (`GET /v1/projects`) lets the user open one of their projects. The workspace shows
+  which is open, and the last one opened is remembered per user, through the storage module. If it no
+  longer exists (404), it is forgotten and the list is shown.
+- **Uploading a PDF** always creates a new project, and leaves the others alone, so the "Discard the
+  existing draft?" prompt goes. Choosing the same PDF again also creates a new project.
+- **Clear Draft** (decided 2026-12-22) deletes the open project's markup and its Quote from the browser,
+  and closes the project. The project, its name, its PDF and its images stay on the server, so opening
+  it again shows the drawing with no markup and an empty Quote.
+- **Drafts** are keyed by project ID instead of the file's name, size and date.
+- **The other saved state.** Three `localStorage` entries hold one copy per user, so one project's work
+  could be shown in another. They change with the drafts:
+  - `takeoff_state_v2` (the open project's markup, also read by `/table` and `/annotation`) stays a
+    single copy, labelled with its project's ID, and is ignored if that isn't the open project. The
+    open project's draft is saved before another project is opened. One copy per project would fill
+    `localStorage` (about 5 MB for the site), because markup saved before
+    Stage 18 holds each legend symbol as a PNG;
+  - `takeoff_table_v1` (the Quote) is kept per project, as Stage 22 expects;
+  - `takeoff_current_doc` holds the open project.
+  - `/table` keeps saving to the project it opened with, even if another tab opens a different one.
+  - Price lists, price memory and item types stay per user.
+- **The image cache** (AD-13) keeps several projects' images, and is no longer emptied when a project is
+  created. The oldest entries are removed if the browser runs short of space, and a project's entries
+  when it is deleted.
+- **The drawn pages kept in memory** (AD-44) are kept by project, so one project's page can't be shown
+  in another. Now they are all freed when the drawing is cleared or replaced; step 1 decides whether
+  to free them when another project is opened, or leave that to the 500 MB limit.
+- **Existing work:** the draft, Quote and images of the project open before this stage are kept, under
+  its project ID.
+
+**Decisions for step 1** (record them in this stage before writing code):
+
+- **Deleting a project.** *Clear Draft* no longer does it, so without an option in the project list a
+  user couldn't delete a project at all. Recommended: add one, which asks first, because it deletes the
+  only copy of the markup, and also removes the project's draft, Quote and cached images.
+- **Persistent storage** (left open by Stage 13): whether to call `navigator.storage.persist()`.
+  Recommended: no. Images can be downloaded again, and the markup is at no more risk than before until
+  Stage 22 saves it on the server.
+
+**Python files:** none. **AWS resources:** none.
+
+The order of work, tests and checks are still to be written, before the stage starts. They must cover:
+two projects each showing only their own markup and Quote, in the workspace, `/table` and
+`/annotation`; and a change made just before switching project still being there on switching back.
+
+---
+
+## Stage 21: Update end-to-end tests
 
 **Status: not started.**
 
@@ -5172,14 +5185,14 @@ run in GitHub Actions on every pull request.
 | Stage | What changed for the tests |
 | --- | --- |
 | 7 | `e2e-tests.yml` is switched off (disabled in the repository's Actions settings): the tests run only locally, against `npm run dev` |
-| 8 | Every page needs a signed-in, approved user: the app loads `/config.json`, needs tokens in `sessionStorage`, and asks the API (`GET /v1/projects`) before it shows any page. Working offline is switched off until Stage 24 |
+| 8 | Every page needs a signed-in, approved user: the app loads `/config.json`, needs tokens in `sessionStorage`, and asks the API (`GET /v1/projects`) before it shows any page. Working offline is switched off until Stage 26 |
 | 8.2 | A tab without tokens goes to the sign-in page at `/signin`, which signs in with Cognito, comes back to `/signin`, and gets the site's cookies from `POST /v1/site-cookies`. `npm run dev` serves the sign-in page through a Vite plugin |
 | 8.3 | The app renews the cookies while it is open; sign-out deletes them and the service worker; an account without access also loses the service worker |
 | 10 | Every `localStorage` key and IndexedDB database has the user's `sub` in its name, and old names are deleted at start-up |
 | 17 | *Upload PDF* creates a project and uploads the file to S3; the drawing is shown from SVG images that the server makes and the SPA downloads, once the PDF's status is `ready`. Drafts hold the project's ID instead of the PDF. *Clear Draft*, and choosing a different PDF, delete the project. Renaming the job renames the project |
-| 17.1 | A specification is uploaded to the project, and its text comes from the server. pdf.js is gone |
-| 17.2 | Several projects: a project list; *Clear Draft* keeps the project and also clears the Quote; the "Discard the existing draft?" prompt is gone. Drafts and Quotes are kept per project, and the single `takeoff_state_v2` is labelled with its project |
 | 18 | *Scan legend* sends the legend boxes to the API, which returns each row's name and symbol; Tesseract.js is gone |
+| 19 | A specification is uploaded to the project, and its text comes from the server. pdf.js is gone |
+| 20 | Several projects: a project list; *Clear Draft* keeps the project and also clears the Quote; the "Discard the existing draft?" prompt is gone. Drafts and Quotes are kept per project, and the single `takeoff_state_v2` is labelled with its project |
 
 So `01-loading.test.ts` checks that the workspace is "reachable without signing in", and every other
 test that opens a page reaches only the sign-in page, or the error page when there is no
@@ -5188,7 +5201,7 @@ and `22` when this stage was written) use names that Stage 10 changed. Every tes
 (`loadPdf`) expects it to be rendered in the browser, which Stage 17 stopped. `14-offline.test.ts`
 expects the app to work offline.
 
-**Before this stage:** Stages 17, 17.1, 17.2 and 18 are complete. Nothing in AWS changes, and the
+**Before this stage:** Stages 17 to 20 are complete. Nothing in AWS changes, and the
 administrator has nothing to do. Claude has read and write access to the SPA repository.
 
 **How it works**
@@ -5212,9 +5225,9 @@ administrator has nothing to do. Claude has read and write access to the SPA rep
     (or `failed` when a test asks); and image download links that serve the fixture's SVGs. Each
     generated test PDF has matching SVGs, one per page with the same size and content, written by
     `global-setup.ts` beside the PDFs, so no test needs the server's renderer;
-  - specifications (Stage 17.1): the text route and its download return fixed text for each test PDF;
   - legend scans (Stage 18): the scan route returns fixed names and symbols for each test PDF's
     legend, so no test needs the server's OCR;
+  - specifications (Stage 19): the text route and its download return fixed text for each test PDF;
   - a **signed-in** page by default: the fixture signs in once through the sign-in page, as a user
     would, then the test goes to the page it wants. Tests that need to start signed out ask for that.
   - service workers are blocked (`serviceWorkers: 'block'`), apart from the tests that are about the
@@ -5222,8 +5235,8 @@ administrator has nothing to do. Claude has read and write access to the SPA rep
 - **Browser storage.** Tests that put saved work in place first, or read what was saved, use helpers
   that name keys and databases the way the app's storage module does (Stage 10), for the fixture's
   `sub`, instead of the old names.
-- **Working offline** waits for Stage 24. Tests in `14-offline.test.ts` that need it are marked
-  `test.fixme`, with a comment naming Stage 24, rather than deleted. The online/offline banner tests
+- **Working offline** waits for Stage 26. Tests in `14-offline.test.ts` that need it are marked
+  `test.fixme`, with a comment naming Stage 26, rather than deleted. The online/offline banner tests
   stay.
 - **In GitHub Actions.** `e2e-tests.yml` runs the suite on every pull request (and by hand, with
   `workflow_dispatch`), as it did before Stage 7, against `npm run dev` on the runner:
@@ -5318,7 +5331,7 @@ request)
 
 ---
 
-## Stage 20: Store all project data on the server
+## Stage 22: Store all project data on the server
 
 **Status: not started.**
 
@@ -5327,8 +5340,8 @@ prices and the Quote) is saved on the server as the project's JSON data files, s
 there on any browser (AP-1, AP-2, DA-4). Some data may stay only in the browser, and some may be
 kept both on the server and in the browser: which is still to be decided (DN-28).
 
-**Before this stage:** Stage 19 is complete. Stage 11's API saves and returns a project's data files,
-and since Stage 17.2 the SPA's drafts are kept per project. Claude has read and write access to the
+**Before this stage:** Stage 21 is complete. Stage 11's API saves and returns a project's data files,
+and since Stage 20 the SPA's drafts are kept per project. Claude has read and write access to the
 SPA repository.
 
 **Where each kind of data is kept.** Each kind of data the SPA saves is kept in one of three ways:
@@ -5337,11 +5350,11 @@ SPA repository.
   other devices.
 - **Server and browser:** the server's copy is the real one, and the browser keeps a copy too: to
   show it quickly, to keep changes that haven't been saved yet, or for working offline later
-  (Stage 24).
+  (Stage 26).
 - **Server only:** read from the server each time; the browser holds it only in memory.
 
-What the SPA keeps in the browser (from Stage 10's table, with the changes of Stages 17 and 17.2; check it again in
-step 1), and a proposal for each. The proposals are for DN-28, not decisions:
+What the SPA keeps in the browser (from Stage 10's table, with the changes of Stages 17 and 20; check it
+again in step 1), and a proposal for each. The proposals are for DN-28, not decisions:
 
 | Data | Belongs to | Proposal |
 | --- | --- | --- |
@@ -5384,7 +5397,7 @@ Anything kept in the browser, either way, is still kept per user (Stage 10).
 - **Deleting a project** already deletes its data files (Stage 9), and the SPA removes its browser
   copy.
 
-**What this doesn't do.** Working offline still waits for Stage 24: the browser copy covers a short
+**What this doesn't do.** Working offline still waits for Stage 26: the browser copy covers a short
 loss of connection, not working offline. Data that stays in the browser isn't backed up.
 
 **SPA changes** (in the SPA repository)
@@ -5394,7 +5407,7 @@ loss of connection, not working offline. Data that stays in the browser isn't ba
 - The workspace, `/table` and `/annotation`: read and write project data through it, not
   `localStorage` or the draft directly; show when changes aren't saved.
 - Anything moved to the server under DN-28 for user-wide data (price lists, item types).
-- The end-to-end fixture (Stage 19): stubs the data file routes, kept in memory per test.
+- The end-to-end fixture (Stage 21): stubs the data file routes, kept in memory per test.
 - `docs/requirements.md` (Saving, and what is kept where) and `CLAUDE.md` (Persistence).
 
 **Python files** (in `take-off-backend`)
@@ -5444,11 +5457,11 @@ In this order:
   `If-Match` was chosen).
 - In S3, the project's data files match `data-design.md`, and earlier saves are kept as versions.
 - The SPA's existing features still work for a signed-in user (the list in Stage 7's checks, apart
-  from working offline, which waits for Stage 24).
+  from working offline, which waits for Stage 26).
 
 ---
 
-## Stage 21: Monitoring, limits and tuning
+## Stage 23: Monitoring, limits and tuning
 
 **Goal:** alarms report when something goes wrong, and limits stop the environments in the shared
 AWS account affecting each other (AD-14).
@@ -5473,7 +5486,7 @@ AWS account affecting each other (AD-14).
 - **Sign-up abuse (review before prod opens, from Stage 4).** Self sign-up is open, and
   Cognito's default sender allows about 50 emails a day for the whole account (AD-27), so a
   person or bot repeatedly signing up on any environment's login page could use up the
-  allowance and block sign-ups and password resets in every environment. SES (Stage 23) raises
+  allowance and block sign-ups and password resets in every environment. SES (Stage 25) raises
   the limit but doesn't stop the abuse. Decide whether prod needs AWS WAF on the User Pool
   (rate-based rules, regional, extra cost and `wafv2` permissions in `Takeoff-cf-exec`) or the
   Plus feature plan's threat protection (AD-26), and record the decision.
@@ -5509,7 +5522,7 @@ AWS account affecting each other (AD-14).
 
 ---
 
-## Stage 22: test and prod environments
+## Stage 24: test and prod environments
 
 **Goal:** the test and prod environments are set up alongside dev, each separate from the others
 (NF-5).
@@ -5534,7 +5547,7 @@ AWS account affecting each other (AD-14).
     `upload_site.py --ambient-credentials` stays refused for prod.
 - **Sign-ups in prod before launch (from Stage 8).** The SPA has a working sign-in and sign-up, so
   deploying it to prod lets anyone who finds the URL create a prod account before launch. Decide
-  whether to accept this until Stage 23, deleting any unexpected accounts before launch, or to deploy
+  whether to accept this until Stage 25, deleting any unexpected accounts before launch, or to deploy
   the SPA to prod only for the checks. Either way, Stage 6 means such accounts can't use the API
   unless their address is approved in prod.
 - **Authorised users (Stage 6).** After each environment's first deploy, approve its users: test's
@@ -5550,7 +5563,7 @@ AWS account affecting each other (AD-14).
 - `scripts/dev/smoke_test.py`: runs the right suite for an environment (integration for dev and
   test, smoke for prod).
 - `infra/takeoff_infra/config.py`: final settings for test and prod (retain policies, no test
-  client in prod). Custom domains and SES email come in Stage 23.
+  client in prod). Custom domains and SES email come in Stage 25.
 - **`project.json`** (AD-43): projects in test and prod are created with one, and with its `pdfs` list
   (Stage 17), so no migration is needed there.
 - **Temporary draft migration:** before the SPA is released to test or prod,
@@ -5558,7 +5571,7 @@ AWS account affecting each other (AD-14).
 
 **AWS resources**
 
-- Every stack from Stages 1–21 deployed as `Takeoff-test-*` and `Takeoff-prod-*`, using
+- Every stack from Stages 1–23 deployed as `Takeoff-test-*` and `Takeoff-prod-*`, using
   `scripts/dev/deploy.py` (prod asks for confirmation).
 - Google and Facebook set-up for test and prod, following Stages 4.1 and 4.2 with each
   environment's own domain prefix (`pf-takeoff-test`, `pf-takeoff-prod`) and the AD-29 split:
@@ -5567,8 +5580,8 @@ AWS account affecting each other (AD-14).
   values with `just set-idp-secrets <env> <provider>`, commit the version IDs, then deploy.
 - The site's signing key for test and prod (Stage 8.2): `just set-site-key <env>` before each
   environment's first deploy (prod with its typed confirmation), and commit `infra/site_keys/<env>.pem`.
-- No SES yet: until Stage 23, prod uses Cognito's default email sender, which has a low daily
-  limit. Don't open prod to users before Stage 23 is done.
+- No SES yet: until Stage 25, prod uses Cognito's default email sender, which has a low daily
+  limit. Don't open prod to users before Stage 25 is done.
 
 **Automated tests**
 
@@ -5587,12 +5600,12 @@ AWS account affecting each other (AD-14).
 
 ---
 
-## Stage 23: Custom domain
+## Stage 25: Custom domain
 
 **Goal:** prod's site and sign-in pages use the project's own domain, and test uses a separate
 non-production domain, so every setting is tried there first (DN-4). dev keeps the default domains.
 
-Open prod to users **after** this stage, not after Stage 22. The site's origin changes here,
+Open prod to users **after** this stage, not after Stage 24. The site's origin changes here,
 and browsers keep sign-in state and the SVG cache (AD-13) per origin, so users who started on
 the `cloudfront.net` domain would lose both and would have to update their bookmarks.
 
@@ -5643,7 +5656,7 @@ What is deliberately left out, to keep the stage simple (AD-22):
   sign-in fails there, because Cognito's callback URLs and the API's CORS origins list only the
   custom domain.
 
-  **Possible later addition (after Stage 23):** a CloudFront Function on the distribution's
+  **Possible later addition (after Stage 25):** a CloudFront Function on the distribution's
   viewer requests could return a 301 from `www.<domain>` and from the `cloudfront.net` address
   to the SPA host, keeping the path and query string. It would be about 15 lines of
   JavaScript, deployed with the `Site` stack from `eu-west-2` (no `us-east-1` bootstrap, no
@@ -5727,7 +5740,7 @@ How each host is served:
   2. Copy the zone IDs and certificate ARNs into `config.py`.
   3. `just deploy test`, `just integration test`; then `just deploy prod`, `just smoke prod`. (Each test run
      follows step 4 for that environment.)
-  4. Deploy the SPA again to test and to prod (as in Stage 22), after each `just deploy`, so
+  4. Deploy the SPA again to test and to prod (as in Stage 24), after each `just deploy`, so
      `config.json` gets the new `loginDomain`. Sign-in doesn't work in between. Decide whether prod
      should still send `noindex`.
   5. Update the Google and Facebook apps (test and prod) with the new redirect URL and, for
@@ -5775,7 +5788,7 @@ How each host is served:
 
 ---
 
-## Stage 24: Enable SPA offline use
+## Stage 26: Enable SPA offline use
 
 **Goal:** a user can go on working in the SPA without a network connection.
 
@@ -5817,20 +5830,20 @@ the assumption is given; confirm it, or change the plan. When a decision is made
 
 | # | Decision | Needed by | Current assumption / options | Notes |
 | --- | --- | --- | --- | --- |
-| DN-4 | **Domain names**: the prod domain, and a separate non-production domain for test (and later, if wanted, dev) | Stage 23 (register both before it starts) | Stages 1–22 use the CloudFront and Cognito default domains; Stage 23 adds `<domain>` for prod and `<nonprod-domain>` for test, as in its domain pattern. | Affects CORS origins, Cognito callback URLs, Google/Facebook redirect URLs, and SES (AD-27). Prod should open to users only after Stage 23, because the site origin changes. |
+| DN-4 | **Domain names**: the prod domain, and a separate non-production domain for test (and later, if wanted, dev) | Stage 25 (register both before it starts) | Stages 1–24 use the CloudFront and Cognito default domains; Stage 25 adds `<domain>` for prod and `<nonprod-domain>` for test, as in its domain pattern. | Affects CORS origins, Cognito callback URLs, Google/Facebook redirect URLs, and SES (AD-27). Prod should open to users only after Stage 25, because the site origin changes. |
 | DN-10 | **Project name rules** and **maximum projects per user** | Stage 9 | 1–100 characters, any printable characters; no project limit. | A limit keeps `projects.json` small and fast to rewrite. |
 | DN-11 | **JSON data file names and schemas** | Stage 11 | Accept any JSON object up to 1 MB until schemas are supplied. | Must come from the front-end team. Without schemas the API checks only size and JSON syntax. |
-| DN-13 | **Lambda memory sizes** (P-4) | Stage 21 | 3,008 MB processing, rendering 2 pages at once (Stage 14.1; 2 GB until then), to become 6 GB and 3 pages at once when the account's Lambda memory quota (3,008 MB for now) is raised, 512 MB API, 256 MB failure handler. | Set from Power Tuning results; for the processing Lambda, the memory and the number of pages at once are tuned together. |
-| DN-14 | **Reserved concurrency** for dev and test | Stage 21 | e.g. 10 per Lambda in dev and test. | Protects prod in the shared account (AD-14). Too low a value makes integration tests slow or flaky. |
-| DN-15 | **Cost targets**, **budget alert amount** and **alarm recipients** | Stage 21 | None yet. | Cost targets are an open question in the requirements. |
-| DN-16 | **Log retention** periods | Stage 1 (review in Stage 21) | 30 days in dev and test, 1 year in prod; applied to the API log groups from Stage 1. | May be driven by compliance needs (DN-18). |
-| DN-17 | **Availability targets, backup and retention** beyond 30-day S3 versioning and the users table's point-in-time recovery | Stage 22 | 30-day S3 versioning, and point-in-time recovery of the users table (Stage 6; up to 35 days, the default); no cross-region copy; no Cognito backup. | Cognito user pools can't be restored from a backup, so losing the prod pool means users must sign up again. `RETAIN` and deletion protection lower that risk. |
+| DN-13 | **Lambda memory sizes** (P-4) | Stage 23 | 3,008 MB processing, rendering 2 pages at once (Stage 14.1; 2 GB until then), to become 6 GB and 3 pages at once when the account's Lambda memory quota (3,008 MB for now) is raised, 512 MB API, 256 MB failure handler. | Set from Power Tuning results; for the processing Lambda, the memory and the number of pages at once are tuned together. |
+| DN-14 | **Reserved concurrency** for dev and test | Stage 23 | e.g. 10 per Lambda in dev and test. | Protects prod in the shared account (AD-14). Too low a value makes integration tests slow or flaky. |
+| DN-15 | **Cost targets**, **budget alert amount** and **alarm recipients** | Stage 23 | None yet. | Cost targets are an open question in the requirements. |
+| DN-16 | **Log retention** periods | Stage 1 (review in Stage 23) | 30 days in dev and test, 1 year in prod; applied to the API log groups from Stage 1. | May be driven by compliance needs (DN-18). |
+| DN-17 | **Availability targets, backup and retention** beyond 30-day S3 versioning and the users table's point-in-time recovery | Stage 24 | 30-day S3 versioning, and point-in-time recovery of the users table (Stage 6; up to 35 days, the default); no cross-region copy; no Cognito backup. | Cognito user pools can't be restored from a backup, so losing the prod pool means users must sign up again. `RETAIN` and deletion protection lower that risk. |
 | DN-18 | **Compliance**: GDPR data export, account deletion, privacy notice | Before prod launch | Not built. | Account deletion would delete the Cognito user, everything under `users/{sub}/`, the user's records in the users table and any approval of their address (Stage 6). That's a new API route and stage. |
-| DN-19 | **Release process for the server side**: manual `just deploy` or a CI/CD pipeline, and how changes are promoted dev → test → prod. (The SPA has a pipeline from Stage 7; see DN-27.) | Stage 22 | Manual deploys from a developer machine. | A pipeline would run the infra and unit tests on every change and the integration suite before promotion. It would need far wider AWS permissions than the SPA's. |
+| DN-19 | **Release process for the server side**: manual `just deploy` or a CI/CD pipeline, and how changes are promoted dev → test → prod. (The SPA has a pipeline from Stage 7; see DN-27.) | Stage 24 | Manual deploys from a developer machine. | A pipeline would run the infra and unit tests on every change and the integration suite before promotion. It would need far wider AWS permissions than the SPA's. |
 | DN-24 | **Prod access at launch**: invitation-only or open to anyone who signs up | Before prod launch | Invitation-only, with users approved by the administrator (Stage 6). | If many people are added, or by people without AWS access, an admin page would replace the script. |
-| DN-27 | **SPA releases to test and prod**: what starts them, and who approves prod | Stage 22 | test: by the pipeline, run by hand, promoting a build already deployed to dev. prod: by hand, with `just upload-site prod`. | On the Free plan a prod role would let anyone who can push to the SPA's `main` deploy to prod (AD-36). The Team plan could enforce approval on `main`, so two people agree to everything released from it. Required reviewers on an environment need a public repository on Free, Pro and Team. Reconsider before launch. |
-| DN-28 | **Where each kind of data is kept**: only in the browser, both on the server and in the browser, or only on the server; and how two places editing one project are handled | Stage 20 | Server and browser: project data (markup and the Quote). Browser only: view settings, the last project opened, recent catalogue choices and imported catalogues. Open: price lists, remembered prices, consumer unit prices and the user's own item types (user-wide, not per project), either browser only or server and browser. Conflicts: `If-Match` on data file saves, refusing a stale save. | Data kept only in the browser is lost if the browser's data is cleared, and isn't on other devices. A browser copy of server data shows it quickly and keeps unsaved changes, but must be kept in step with the server. User-wide data on the server needs a user-level data file and route. |
-| DN-29 | **How a legend scan runs on the server**: whether the API call waits for the result, and where symbol images are kept | Stage 18 | The call waits (25-second timeout). Symbols are PNG files in the project's folder, downloaded with short-lived links and kept in the browser. | A background scan with a status file, like the images, avoids the time limit but adds polling. Symbols returned inside the reply, as data URLs, are simpler but make the markup much larger, against Stage 20's 1 MB limit. |
+| DN-27 | **SPA releases to test and prod**: what starts them, and who approves prod | Stage 24 | test: by the pipeline, run by hand, promoting a build already deployed to dev. prod: by hand, with `just upload-site prod`. | On the Free plan a prod role would let anyone who can push to the SPA's `main` deploy to prod (AD-36). The Team plan could enforce approval on `main`, so two people agree to everything released from it. Required reviewers on an environment need a public repository on Free, Pro and Team. Reconsider before launch. |
+| DN-28 | **Where each kind of data is kept**: only in the browser, both on the server and in the browser, or only on the server; and how two places editing one project are handled | Stage 22 | Server and browser: project data (markup and the Quote). Browser only: view settings, the last project opened, recent catalogue choices and imported catalogues. Open: price lists, remembered prices, consumer unit prices and the user's own item types (user-wide, not per project), either browser only or server and browser. Conflicts: `If-Match` on data file saves, refusing a stale save. | Data kept only in the browser is lost if the browser's data is cleared, and isn't on other devices. A browser copy of server data shows it quickly and keeps unsaved changes, but must be kept in step with the server. User-wide data on the server needs a user-level data file and route. |
+| DN-29 | **How a legend scan runs on the server**: whether the API call waits for the result, and where symbol images are kept | Stage 18 | The call waits (25-second timeout). Symbols are PNG files in the project's folder, downloaded with short-lived links and kept in the browser. | A background scan with a status file, like the images, avoids the time limit but adds polling. Symbols returned inside the reply, as data URLs, are simpler but make the markup much larger, against Stage 22's 1 MB limit. |
 
 ---
 
@@ -5856,7 +5869,7 @@ the assumption is given; confirm it, or change the plan. When a decision is made
     run's images and `pending` entries would stay, and stop a later project delete from finishing. It
     must take the entries over and delete the images.
   - **The order of deletes:** the PDF, then the status file, then the images (Stage 14), then any text
-    (Stage 17.1).
+    (Stage 19).
 - An export that keeps the original PDF's vectors, with the markup laid on top on the server. The
   export stays as today's: a JPEG of each page with its marks (Stage 17).
 - The SPA's own features, apart from sign-in, sign-out and API calls (Stage 8). Each later stage's

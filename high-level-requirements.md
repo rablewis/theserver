@@ -92,7 +92,7 @@ constraint affects which third-party software licences are acceptable.
   - the IAM policy `TakeoffAppPlatform`;
   - the attachment of policies to those users and to the pipeline's roles;
   - the GitHub OIDC provider and the SPA pipeline's `TakeoffSiteDeploy-<env>` roles (dev, and test
-    from Stage 22 of the development plan);
+    from Stage 24 of the development plan);
   - the registration of the two domains.
 
   **Exceptions, created by a command** rather than by the CDK app: the CDK bootstrap resources
@@ -165,9 +165,9 @@ decided, what it assumes until then, and lists the other open decisions: see
 | --- | --- | --- | --- |
 | Project name rules, and the maximum number of projects per user. | DA-3, DA-5 | DN-10 | Stage 9 |
 | Names and schemas of the JSON data files. | DA-4 | DN-11 | Stage 11 |
-| Cost targets. | | DN-15 | Stage 21 |
-| Log retention periods (the plan's assumption is in use from Stage 1). | NF-6 | DN-16 | Review in Stage 21 |
-| Availability targets, and backup and retention beyond 30-day S3 versioning and the users table's point-in-time recovery. | DA-1 | DN-17 | Stage 22 |
-| The prod and non-production domain names (the domain pattern is in Stage 23). | HR-1 | DN-4 | Stage 23 |
+| Cost targets. | | DN-15 | Stage 23 |
+| Log retention periods (the plan's assumption is in use from Stage 1). | NF-6 | DN-16 | Review in Stage 23 |
+| Availability targets, and backup and retention beyond 30-day S3 versioning and the users table's point-in-time recovery. | DA-1 | DN-17 | Stage 24 |
+| The prod and non-production domain names (the domain pattern is in Stage 25). | HR-1 | DN-4 | Stage 25 |
 | Whether prod is invitation-only or open to anyone who signs up. | AZ-1 | DN-24 | Before prod launch |
 | Compliance needs: GDPR data export, account deletion and a privacy notice. | | DN-18 | Before prod launch |

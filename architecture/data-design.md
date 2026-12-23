@@ -231,7 +231,7 @@ simple pages took about 1.3 s longer than one page at a time, still far inside t
 - **Late events:** AWS gives no maximum for event delivery. It is usually seconds, but "can sometimes
   take a minute or longer", and an event also waits if the Lambda is throttled. If delivery takes more
   than its allowance, a long run can miss the 2 minutes. No Lambda timeout can prevent that, so the
-  total time is logged, with an alarm (Stage 21).
+  total time is logged, with an alarm (Stage 23).
 - **Web app:** polls `GET /v1/projects/{id}` (every 2 seconds, then less often) until the status is
   `ready` or `failed`. If neither arrives within about 3 minutes, it stops polling and tells
   the user generation failed.
