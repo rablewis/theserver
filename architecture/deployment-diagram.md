@@ -24,12 +24,13 @@ flowchart LR
         usersTable[("DynamoDB users table<br/>(approved addresses,<br/>authorised subs)")]
         apigw["API Gateway HTTP API<br/>(JWT authorizer)"]
         lambda["API Lambda<br/>(Python)"]
+        legend["Legend Lambda<br/>(Python, reads legend names)"]
         dataBucket[("S3 data bucket<br/>users/{sub}/…")]
         proc["Processing Lambda<br/>(Python, PDF → SVG + PNG)"]
         failQueue[["SQS queue<br/>(failed processing runs)"]]
         failLambda["Failure-handler Lambda<br/>(Python)"]
         dlq[["SQS dead-letter queue"]]
-        ecr["ECR<br/>(processing Lambda image)"]
+        ecr["ECR<br/>(processing and legend<br/>Lambda images)"]
         alarms["CloudWatch alarms"]
         sns["SNS alarm topic"]
         route53["Route 53<br/>(test and prod domains)"]
@@ -53,6 +54,9 @@ flowchart LR
     lambda -. "issue presigned<br/>upload / download URLs" .-> user
     lambda -. "issue site cookies<br/>(authorised subs only)" .-> user
     lambda -- "read signing key" --> siteKey
+    apigw -- "legend scan" --> legend
+    legend -- "is the caller's sub<br/>authorised?" --> usersTable
+    legend -- "read PDF and status<br/>under caller's sub only" --> dataBucket
     user -- "PDF upload / SVG and<br/>preview download<br/>(presigned URLs)" --> dataBucket
     dataBucket -- "PDF uploaded event" --> proc
     proc -- "write SVGs, PNG previews<br/>and status.json" --> dataBucket
@@ -61,6 +65,7 @@ flowchart LR
     failLambda -- "write status.json<br/>(failed)" --> dataBucket
     failQueue -. "after 3 receives" .-> dlq
     ecr -. "container image" .-> proc
+    ecr -. "container image" .-> legend
     github -- "assume role (OIDC token<br/>for the main branch)" --> deployRole
     deployRole -- "upload SPA build<br/>and config.json" --> siteBucket
     deployRole -- "invalidate" --> cf
@@ -71,7 +76,7 @@ flowchart LR
     acm -. "TLS certificate" .-> cognito
     cognito -- "send verification<br/>and reset codes" --> ses
     ses -- "email" --> user
-    apigw & lambda & signIn & proc & failLambda & dlq -.-> alarms
+    apigw & lambda & signIn & proc & legend & failLambda & dlq -.-> alarms
     alarms --> sns
     sns -- "email" --> alarmRecipients
 ```
@@ -88,12 +93,13 @@ flowchart LR
 | DynamoDB users table | Approved email addresses, the map between addresses and `sub`s, and the authorised `sub`s. Layout in [`data-design.md`](data-design.md). |
 | API Gateway HTTP API | Public API endpoint. Its JWT authorizer rejects requests without a valid Cognito token (except an OPTIONS request, which does not require authentication). |
 | API Lambda (Python) | Manages projects and JSON data, issues presigned URLs for PDF uploads and image downloads, and issues the site's signed cookies, which last an hour (AD-39). Takes the user's identity from the verified `sub` claim, and refuses users whose `sub` isn't authorised in the users table. |
+| Legend Lambda (Python) | Not built yet (Stage 18). Reads the names in a drawing's legend while the SPA waits: from the PDF's own text with Poppler, or by OCR with `tesserocr` where there is none (AD-45). Makes the same checks on the caller as the API Lambda, and saves nothing. |
 | S3 data bucket | Private, encrypted, versioned storage. Each user's objects live under `users/{sub}/`. Layout in [`data-design.md`](data-design.md). |
 | Processing Lambda (Python) | Triggered when a PDF is uploaded. Renders each page with Poppler's `pdftocairo` (AD-41) to a gzipped SVG and a 36 DPI PNG preview (AD-42), and records the PDF's processing status in a `status.json` beside them. Lists each file it writes in the project's `project.json` (AD-43), and finishes the delete of a project it finds deleted. Invoked with no automatic retries. |
 | SQS queue | On-failure destination for the processing Lambda. Receives a record of each run that crashed or timed out. |
 | Failure-handler Lambda (Python) | Reads the queue and marks the affected PDF `failed` in its `status.json`, so it never stays in `processing`. |
 | SQS dead-letter queue | Receives a message from the SQS queue when the failure-handler Lambda hasn't been able to process it after 3 receives. |
-| ECR | Holds the processing Lambda's container image (Python and Poppler). |
+| ECR | Holds the container images of the processing Lambda (Python and Poppler) and the legend Lambda (Python, Poppler and Tesseract). |
 | CloudWatch alarms | Watch the API's 5xx rate, Lambda errors and throttles, the sign-in Lambda's logged errors and duration, how long processing takes, and messages in the dead-letter queue. |
 | SNS alarm topic | Sends alarms by email. |
 | GitHub Actions | The SPA repository's pipeline. Tests and builds the SPA, and deploys it to dev only (AD-36). Its runners are outside AWS and the UK, and handle only the SPA's built files and public settings. |

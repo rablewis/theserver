@@ -65,11 +65,13 @@ infra/
       processing.py               # processing Lambda, SQS queue, failure-handler Lambda
       monitoring.py               # alarms, SNS topic
 lambdas/
-  common/                         # shared by the Lambdas: S3 key builders, IDs, status model
+  common/                         # shared by the Lambdas: S3 key builders, IDs, status model, and
+                                  # (from Stage 18) the caller checks, errors and project store
     users.py                      # users table records and transactions, also used by scripts/ops/ (Stage 6)
   api/                            # API Lambda
   sign_in/                        # sign-in Lambda: Cognito's pre token generation trigger (Stage 6)
   processing/                     # processing Lambda + Dockerfile
+  legend/                         # legend-scan Lambda + Dockerfile (Stage 18)
   failure_handler/                # failure-handler Lambda
 scripts/
   dev/                            # developer scripts: build, deploy, test and tune the application
@@ -82,6 +84,7 @@ tests/
   unit/                           # Lambda code tests with moto / botocore Stubber (no AWS needed)
   integration/                    # tests against a deployed environment
   fixtures/pdfs/                  # generated test PDFs; samples/ holds the owner's drawings
+  fixtures/tessdata/              # OCR language data, downloaded by just get-tessdata (Stage 18)
 ```
 
 ## How testing works
@@ -4846,27 +4849,29 @@ In this order:
 
 ## Stage 18: Move legend scanning to server
 
-**Status: not started.**
+**Status: in progress.** Agreed 2026-12-24; steps 1 and 2 are done.
 
-**Goal:** legend scanning, which reads each legend item's name and cuts out its symbol, runs on the
-server from the uploaded PDF instead of in the browser. The OCR code and Tesseract.js are removed
-from the SPA.
+**Goal:** the names in a legend are read on the server, from the uploaded PDF, instead of in the
+browser. The OCR code and Tesseract.js are removed from the SPA. The SPA still cuts out the symbols,
+from the page it has drawn.
 
 **Before this stage:** Stage 17 is complete: every drawing is an uploaded PDF in a project, so the
 server has the PDF the user is marking up.
 
-**How a scan works now** (SPA `main` at commit `ecf7177`; check it again in step 1):
+**How a scan works now** (SPA `main` at commit `24e2e4c`; check it again in step 1):
 
-- The user draws one or more boxes round the legend, and moves each box's split line between the
+- The user draws one or more boxes around the legend, and moves each box's split line between the
   symbol column on the left and the names on the right. They can also adjust the rows.
-- For each box, pdf.js draws the names column at 288 DPI and Tesseract.js reads it in the browser
-  (`src/lib/legend/ocr.ts`). The code asks for page segmentation mode 6, but passes it as a worker
-  option, which tesseract.js 7 ignores, so Tesseract's default mode (3) is used; Stage 13 found that
-  both read the same. Each line is cleaned of symbol artefacts, short and number-only lines are
-  dropped, and repeated names are removed.
-- The symbol column is divided into one row per name, unless the user adjusted the rows, and each
-  row's symbol is cut from the page's canvas as a PNG data URL (`symbolDataUrl`), saved in the legend
-  item.
+- The scan waits until the page's SVG is drawn on its 288 DPI canvas. The names column of each box is
+  cut from that canvas as a PNG, and Tesseract.js reads it in the browser (`src/lib/legend/ocr.ts`),
+  with page segmentation mode 3. (The code asks for mode 6 in a way tesseract.js 7 ignores; Stage 13
+  found that both read the same.) Each line is cleaned of symbol artefacts, short and number-only
+  lines are dropped, and repeated names within a box are removed. If nothing is left, or OCR fails,
+  the names are "Item 1" to "Item 4", and a notice says so.
+- The symbol column is divided into one row per name. Rows the user adjusted are used instead if there
+  are as many of them as names; if not, they are discarded, and a notice says so. Each row's symbol is
+  cut from the canvas as a PNG data URL (`symbolDataUrl`), saved in the legend item with the row's
+  rectangle (`rowRect`).
 - The SPA then numbers repeated names, matches each name to an item type, and works out which
   existing items a re-scan keeps, warning before any count marks are deleted (`src/lib/legend/rescan.ts`).
 - Tesseract.js downloads its code and language data from `cdn.jsdelivr.net`: the SPA's only outside
@@ -4874,119 +4879,305 @@ server has the PDF the user is marking up.
 
 **How it works after this stage**
 
-- **One API call per scan.** `POST /v1/projects/{id}/files/{fileId}/legend-scan` takes the page
-  number and, for each box, its rectangle, split line and any adjusted rows, in PDF points (the SPA
-  divides its canvas pixels by 4), on the page as the SPA draws it: from its crop box, with its
-  `/Rotate` applied, as `pdftocairo` also renders it. It returns, for each box, its rows in order,
-  each with its name, its row rectangle and its symbol, in the same coordinates.
-- **On the server, the PDF's text first.** Most drawings hold their legend as real text (all six
-  sample drawings do, Stage 13), which gives the names exactly, with no misreading. Poppler's
-  `pdftotext -cropbox -bbox-layout` lists the page's words with their boxes, in points from the crop
-  box's top left. It does **not** apply `/Rotate` (checked with Poppler 25.03.0), so for a rotated page
-  the names column's rectangle is first turned from the SPA's coordinates back to the unrotated
-  page's. The words inside the column are grouped into lines by their position, in reading order
-  (`pdftotext` lists lines in the order they were drawn, not top to bottom: Stage 13).
-- **OCR where there is no text.** If the names column holds no text (a scan, or text drawn as
-  outlines), Poppler renders it straight from the uploaded PDF at 288 DPI (`pdftocairo -png -r 288
-  -cropbox` with a crop), as pdf.js does now, so the result doesn't depend on the SVG images. The crop
-  box makes the coordinates match the SPA's, as in Stage 13. Tesseract (the same engine as
-  Tesseract.js, with English data, and the default page segmentation mode, 3, as the SPA uses now:
-  Stage 13 found that mode 6 reads the same) reads it.
-- **Either way**, the same line cleaning, filters and removal of repeated names follow. (The
-  cleaning drops characters the text layer keeps, such as "&" and ",": Stage 13.) They, the row
-  division and the symbol cutting are moved to Python with the same rules, and their SPA unit test
-  cases move with them. The reply says, for each box, whether its names came from the text or from
-  OCR. Symbols are always cut from the 288 DPI render.
-- **A separate Lambda.** Tesseract and Poppler are programs, so they run in a new container-image
-  Lambda (`legend`), like the processing Lambda, not in the API Lambda's zip. The route goes to it
-  through the same API and JWT authoriser, and it makes the same checks as the API's other routes:
-  an approved user, and a project and file of their own (404 otherwise). A file whose status isn't
-  `ready` gives 409. Too many boxes, or a box outside the page, gives 400.
-- **The call waits for the result.** A scan reads a few small regions, so it should take a few
-  seconds. API Gateway allows 30 seconds, so the Lambda's timeout is 25 seconds. If scans are
-  measured to take too long, the scan runs in the background with a status file instead, like the
-  images (DN-29).
-- **Symbols** are saved as PNG files in the project's folder, and the API returns a short-lived link
-  to each (as for images, Stage 16). The SPA downloads each once and keeps it in the browser (AD-13).
-  Legend items refer to their symbol by name, so the markup stays small enough for Stage 22's 1 MB
-  data files (DN-29).
-- **What stays in the SPA:** drawing the boxes, the split line and adjusting rows; numbering repeated
-  names, matching item types; and the re-scan plan and its warning. A failed scan shows an error and
-  changes nothing.
+On the server:
 
-**S3 layout:** `users/{sub}/projects/{projectId}/legend/{fileId}/{page}-{box}-{row}.png`, written only
-by the `legend` Lambda. A new scan of the same page replaces that page's symbols. Add it to
-`architecture/data-design.md`. Each symbol image is added to the project's `project.json` as
-`pending` before it is written and set to `ready` after (AD-43), so a project delete removes it;
-`ProjectDeleted` gives 404, and `ProjectBusy` and `ConflictingUpdate` give 503.
+- **One API call per scan.** `POST /v1/projects/{id}/files/{fileId}/legend-scan` takes the page number
+  and the rectangle of each box's names column:
+  `{ "page": 1, "boxes": [{ "x": …, "y": …, "width": …, "height": … }] }`. They are in PDF points (the
+  SPA divides its canvas pixels by 4), on the page as the SPA draws it: from its crop box, with its
+  `/Rotate` applied. It returns each box's names, in order, and where they came from:
+  `{ "boxes": [{ "names": ["…"], "source": "text" }] }`, with `source` `text` or `ocr`. A box with no
+  names gives an empty list.
+- **It saves nothing.** The scan only reads, so one that is cancelled, lost or crashes leaves nothing
+  behind, and nothing is added to `project.json` or the S3 layout.
+- **The PDF's text first.** Most drawings hold their legend as real text (all six sample drawings do,
+  Stage 13), which gives the names exactly, with no misreading. Poppler's `pdftotext -cropbox
+  -bbox-layout` lists the page's words with their boxes, in points from the crop box's top left, with
+  `/Rotate` applied. So they are in the SPA's coordinates, and the rectangle needs no turning (checked
+  on 2026-12-24 with a cropped page at 0, 90, 180 and 270 degrees with Poppler 25.03.0, and at 90 with
+  the Lambda's 24.08.0). The width and height it gives for the page itself are **not** turned, so the
+  page's size must not be taken from them. The words whose centre is inside the column are grouped
+  into lines by their position, in reading order (`pdftotext` lists lines in the order they were
+  drawn, not top to bottom: Stage 13).
+- **OCR where there is no text.** If the names column holds no text (a scan, or text drawn as
+  outlines), `pdftocairo -png -r 288 -cropbox`, with a crop (`-x`, `-y`, `-W`, `-H`, in pixels of the
+  turned page), renders it from the uploaded PDF, and **`tesserocr`** reads it, in English, with page
+  segmentation mode 3.
+- **`tesserocr`** is a Python package from PyPI that includes Tesseract itself: 2.13.0 has a build for
+  Python 3.13 on arm64 with Tesseract 5.5.4. Amazon Linux 2023's standard packages have no OCR
+  software. The English language data (`eng.traineddata`) isn't in the package: the image downloads it
+  at build time, from a pinned version of `tessdata_best` (15 MB), with a checksum. That is the closest
+  to what the SPA uses now, Tesseract.js's compressed form of it (`4.0.0_best_int`). `tesserocr` is MIT, and
+  Tesseract is Apache 2.0.
+- **Cleaning the names.** Names read by OCR are cleaned as in the SPA now, with its code and unit test
+  cases moved to Python. Names from the PDF's text keep all their characters, such as "&", "," and a
+  number at the start ("2 Gang socket"), which that cleaning drops: only their spaces are tidied.
+  Either way, very short and number-only lines are dropped, and repeated names within a box removed.
+- **A separate Lambda.** Poppler is a program, so scans run in a new container-image Lambda
+  (`legend`), like the processing Lambda, not in the API Lambda's zip. The route reaches it through the
+  same API and JWT authoriser, and it makes the same checks as the API's other routes: the caller is an
+  approved user, and the project and file belong to that user (404 otherwise). A file whose status
+  isn't `ready` gives 409, with the code `data_conflict`. A page the drawing doesn't have gives 404.
+- **An invalid request gives 400**, before the PDF is read: a body that isn't the JSON above; a page that
+  isn't a whole number from 1; no boxes, or more than 5; or a box with a missing value, one that isn't a
+  finite number, or a width or height of zero or less.
+- **A box past the page's edge gives 400**, if any part of it is outside the page, measured on the page
+  as the SPA draws it (crop box, with `/Rotate` applied). The SPA clips boxes first (below), so this
+  only catches a mistake. Up to 0.1 point over is allowed, and treated as the edge, because the SPA
+  takes the page's size from its SVG, which can differ from the PDF's by that much (Stage 13).
+- **The call waits for the result.** A scan reads a few small regions, one box after another, so it
+  should take a few seconds. The slowest box measured on a PC took 1.7 seconds to render and OCR of a
+  real legend about 1 second (2026-12-24), so 5 such boxes take about 14 seconds.
+  API Gateway allows 30 seconds, so the Lambda's timeout is 25 seconds. If scans are measured to take too
+  long, the scan runs in the background with a status file instead, like the images (AD-45).
+- **A slow scan stops after 20 seconds** and gives 504 with the code `timeout`, instead of being cut off
+  by the Lambda's timeout. Each Poppler run and each OCR read (`tesserocr`'s `Recognize` takes a timeout)
+  gets only the time that is left. It isn't a 503, because the SPA's API client retries those up to three
+  times, which would repeat the whole scan. The 503 for a users table that can't be read stays, as it
+  comes before any work.
+
+In the SPA:
+
+- **What stays:** drawing the boxes, the split line and adjusting rows; dividing the symbol column into
+  rows, with the notice when adjusted rows are discarded; numbering repeated names; and matching item
+  types.
+- **No text gives no items.** The names "Item 1" to "Item 4" are no longer used.
+  - If the scan finds no names in any box, it adds no items, and a message says that no legend text was
+    found and to draw a tighter box around it. On a re-scan, all of the drawing's scanned items and their
+    count marks are still removed, as for any re-scan (below); manual items are kept.
+  - If only some boxes have no names, the others give their items, and a notice says which boxes had no
+    text.
+- **At most 5 boxes on a drawing.** Drawing a sixth does nothing but show a message giving the limit. A
+  drawing saved with more keeps them, but *Scan legend* shows an error asking the user to remove some,
+  and sends no request.
+- **Boxes are clipped to the page before the request.** The user can drag a box past the page's edge, so
+  the SPA first cuts each box back to the page's canvas, then divides it at its split line and sends the
+  names column.
+  - The symbol column and any adjusted rows are clipped too, so the symbols match the names. If that
+    leaves an adjusted row with nothing, the box's adjusted rows are discarded, with the usual notice.
+  - A box whose names column is wholly off the page isn't sent, and counts as a box with no names. If
+    no box is left to send, no request is made, and the result is the same as a scan that finds no names.
+  - The clipped boxes replace those on the drawing when the results arrive, so the user sees what was
+    scanned. A failed scan leaves the boxes as they were.
+- **A failed scan** (the API can't be reached, or gives an error, including when OCR fails or takes too
+  long) shows an error and changes nothing, on a re-scan too: scanning again may well work. Only a scan
+  that succeeds, with names or without, removes the items from the last one.
+- **No count marks can be added while a scan is running.** Clicks on the drawing in Count mode do
+  nothing, and the "Scanning legend…" message shows why. Otherwise a mark placed on a scanned item
+  after the warning would be deleted without one. Marks can be added again when the scan ends, fails
+  or is abandoned.
+- **No box can be changed while a scan is running**, so the results always belong to the boxes on the
+  drawing. Drawing, resizing and removing a box (the button, `Backspace` and `Delete`), moving a split
+  line, adjusting rows and *Clear Legend* are all blocked, and the buttons for them disabled, until the
+  scan ends, fails or is abandoned. Switching to another drawing or page still abandons the scan, as now.
+- **Symbols are cut from the page's canvas, and never saved.** A legend item keeps its row's rectangle
+  (`rowRect`), as now, but no `symbolDataUrl`. A page's image never changes, so the same symbol can be
+  cut again at any time, in any browser.
+  - They are cut once the page's SVG is drawn, never from the blurred preview, for each of the page's
+    legend items that has a `rowRect`: after a scan, and when a page is opened.
+  - They are cut from the item's own `rowRect`, not from the row boxes on the drawing, which the user
+    may have adjusted since the scan.
+  - They are kept in memory until the tab is reloaded or closed, or the drawing is cleared or
+    replaced, so returning to a page shows them at once.
+  - Until the page is drawn (about 1 second for a typical page, up to 5 for the most complex, AD-42),
+    its legend items show without symbols. Names and counts don't wait.
+- **A scan still waits for the page's SVG to be drawn**, as now, because the boxes are clipped to its
+  canvas. The preview's canvas can be up to 2 points larger than the page, so a box clipped to that
+  could be refused.
+- **A re-scan replaces every scanned item.** The SPA no longer works out which items are unchanged.
+  - **The warning comes first.** If any of the drawing's scanned legend items (those whose `origin`
+    isn't `manual`) has count marks, the SPA asks before it calls the API, saying that re-scanning
+    will remove the previously scanned legend items, with their count marks and prices. If the user
+    cancels, no request is sent and nothing changes. With no such marks, the scan starts without
+    asking.
+  - **Items are removed when the results arrive**, not before: all of the drawing's scanned items and
+    their count marks are then replaced by the new items, with no second warning. If there are no new
+    items, because no text was found, they are just removed.
+  - Items added with *Add Item* (`origin: "manual"`) are always kept, with their marks and prices.
+- **Items saved before this stage**, with a `symbolDataUrl`, still show it; a re-scan replaces them.
 
 **Python files** (in `take-off-backend`)
 
-- `lambdas/legend/handler.py`: the route; checks the caller, project, file and request; renders,
-  reads and cuts; saves the symbols and returns the rows with their links.
+- `lambdas/legend/handler.py`: the route; checks the caller, project, file and request; reads each
+  box's names from the text or by OCR, and returns them.
 - `lambdas/legend/text.py`: runs `pdftotext -cropbox -bbox-layout` on the page and returns the lines
-  inside a rectangle, or none, turning the rectangle for the page's `/Rotate`.
-- `lambdas/legend/ocr.py`: runs Tesseract on a PNG, for a column with no text.
+  inside a rectangle, or none.
+- `lambdas/legend/ocr.py`: reads a PNG with `tesserocr`, for a column with no text.
 - `lambdas/legend/clean.py`: cleans and filters the lines from either (moved from the SPA's
-  `cleanLegendLine` and its filters).
-- `lambdas/legend/rows.py`: divides a box's symbol column into rows, or uses the user's rows.
-- `lambdas/processing/render.py`: gains `render_region_png(pdf_path, page, rect, dpi, timeout)`.
-- The container image adds `tesseract-ocr` and its English data. Note their versions with the results.
-  Like the processing image, it leaves out `poppler-data` (AD-41). Tesseract is Apache 2.0.
+  `cleanLegendLine` and its filters), and only tidies the spaces of those from the text.
+- `lambdas/legend/render.py`: the page's size (`pdfinfo -box`, with `/Rotate` applied), and a region of
+  a page as a PNG at 288 DPI (`pdftocairo`).
+- **Shared modules**, moved from `lambdas/api/` to `lambdas/common/`, so both Lambdas use one copy, with
+  their imports and tests updated (also in `scripts/ops/user_projects.py`):
+  - `authorization.py`: also gains the approved-user check that runs before every route
+    (`require_authorised_user`, now in `api/handler.py`);
+  - `auth.py`, which it uses for the caller's `sub`;
+  - `errors.py`: gains the codes `data_conflict` for 409 and `timeout` for 504;
+  - `project_store.py`.
+- `lambdas/common/poppler.py`: running a Poppler program with a timeout, and its errors, moved from
+  `lambdas/processing/render.py`, which keeps the rest. It needs only the standard library, as the
+  processing image has no Python packages.
+- `lambdas/legend/Dockerfile`: the processing Lambda's base image and Poppler, without `poppler-data`
+  (AD-41). It follows the processing image's pattern:
+  - **Base image:** the same one, pinned by the same digest; both are updated together.
+  - **Folders:** the build context is `lambdas/`, and the asset's exclude list leaves out everything but
+    `common/` and `legend/`, which are copied to the task root.
+  - **Python packages:** the processing image installs none, so this follows the API's zip: exact versions
+    from `uv.lock`, with hashes, wheels only. `uv.lock` is outside the build context, so
+    `just legend-requirements` exports the `legend` group to `lambdas/legend/requirements.txt`, which is
+    committed, and the Dockerfile installs it with `pip install --require-hashes --only-binary :all:`.
+    A unit test fails if the file doesn't match `uv.lock`. boto3 comes from the base image.
+  - **Language data:** `ADD --checksum` downloads `eng.traineddata` from its pinned URL, and the
+    Dockerfile sets `TESSDATA_PREFIX` to its folder. `ADD` saves the file so that only root can read it,
+    and Lambda runs the code as another user, so a separate `RUN chmod` then makes the folder 755 and
+    the file 644. (`ADD --chmod=644` doesn't work: it also gives the new folder 644, so it can't be
+    opened. Both were tried on 2026-12-24.)
+- `scripts/dev/get_tessdata.py`, run by `just get-tessdata`: downloads `eng.traineddata` for the tests to
+  `tests/fixtures/tessdata/` (ignored by git), if it is missing or its checksum is wrong. `just test`, and
+  so `just check`, runs it first. The tests set `TESSDATA_PREFIX` to that folder. If the file is missing
+  when pytest is run directly, the OCR tests fail with a message naming the recipe. The file is
+  `tessdata_best` 4.1.0:
+  `https://github.com/tesseract-ocr/tessdata_best/raw/4.1.0/eng.traineddata`, SHA-256
+  `8280aed0782fe27257a68ea10fe7ef324ca0f8d85bd2fd145d1c2b560bcb66ba`. A unit test checks that the script
+  and the Dockerfile have the same URL and checksum.
+- `pyproject.toml`: a new `legend` dependency group with the image's packages, `aws-lambda-powertools` and
+  `tesserocr`. It is added to uv's `default-groups`, so `uv sync` installs it for the unit tests, and
+  `legend` to ruff's `known-first-party`. `tesserocr` isn't in the `lambda` group, which goes into the
+  API's zip.
+- `infra/takeoff_infra/bundling.py`: leaves `legend/` out of the zip and its hash, as it does
+  `processing/` (`EXCLUDED_PACKAGES`).
+- `scripts/dev/make_test_pdfs.py`: legend fixtures: one with its legend as text, one as an image, and
+  one as text on a cropped page with `/Rotate 90`.
+- `README.md`: the new files in *Layout*, the two new recipes, and the legend image beside *Processing
+  image* (building it, updating its base image and its packages).
 
-**AWS resources:** the `legend` Lambda (container image), its log group, and the route
-`POST /v1/projects/{id}/files/{fileId}/legend-scan`. Its role reads the user's PDFs and status files
-and writes under `legend/`. The `Takeoff-devops-scripts` policy may need changes for the new Lambda;
-if so, `just deploy-access` as `takeoff-admin`.
+**AWS resources**, in the `Api` stack, whose name the log permission of `Takeoff-devops-scripts`
+already covers:
+
+- the `legend` Lambda (container image, arm64, 3,008 MB of memory, 25-second timeout) and its log group.
+  The memory is the account's limit for now, and also sets the CPU; reduce it if the measured scan
+  times allow;
+- the Lambda's environment variables:
+  - `POWERTOOLS_SERVICE_NAME`: `takeoff-legend`, the service name in its logs;
+  - `TAKEOFF_ENV`: the environment's name;
+  - `DATA_BUCKET`: the data bucket's name, by name and not through an export, as the API Lambda has it;
+  - `USERS_TABLE`: the users table's name, for the approved-user check;
+- the route `POST /v1/projects/{id}/files/{fileId}/legend-scan`, with the JWT authoriser;
+- the Lambda's role, in this environment only, which can write nothing but its logs: `s3:GetObject` on
+  `projects.json`, the PDFs and the status files; `s3:ListBucket`, so that a missing file gives 404, not
+  403 (Stage 3); and `dynamodb:GetItem` on the users table's authorised records, as the API Lambda has.
+
+No `just deploy-access` should be needed: `Takeoff-cf-exec` already covers container images, Lambdas and
+HTTP APIs, and `Takeoff-boundary` the reads. Each new resource is added to `tests/resource_coverage.py`.
 
 **SPA changes** (in the SPA repository)
 
-- *Scan legend* sends the boxes to the API and makes legend items from the rows it returns. Cutting
-  the names column from the canvas for OCR (Stage 17) and `cropCanvasToDataUrl` for symbols are removed.
-- `src/lib/legend/ocr.ts` and the `tesseract.js` dependency are removed. The SPA no longer uses
+- *Scan legend* clips the boxes to the page (a new function in `src/lib/legend/mode.ts`), sends the
+  names columns to the API, and makes legend items from the names it returns. Cutting the names
+  column from the canvas for OCR (Stage 17) is removed.
+- Symbols are cut from the canvas from each item's `rowRect` and kept in memory (above).
+  `cropCanvasToDataUrl` stays, for this. `LegendPanel.svelte` takes each item's symbol from there, or
+  from an older item's `symbolDataUrl`.
+- `src/lib/legend/rescan.ts`: matching scanned rows to existing items is removed. The warning is shown
+  before the API call, and the results replace all of the drawing's scanned items.
+- No count mark is placed, and no box changed, while a scan is running. A drawing takes at most 5 boxes.
+- `src/lib/legend/ocr.ts`, its tests (`ocr-fallback.test.ts` and those of `cleanLegendLine`) and the
+  `tesseract.js` dependency are removed, and so are the "Item 1" to "Item 4" names and their notice
+  (`usesFallbackLegendLabels` and `LEGEND_FALLBACK_NOTICE` in `mode.ts`). The SPA no longer uses
   `cdn.jsdelivr.net`.
-- A legend item's symbol is shown from its downloaded PNG. Items saved before this stage, with a
-  `symbolDataUrl`, still show it; a re-scan replaces them as now.
+- `docs/requirements.md` (the re-scan rules, what happens when no text is found, and where names are
+  read), `docs/validation-rules.md`,
+  `docs/end-to-end-tests.md`, `README.md` and `CLAUDE.md`. The end-to-end tests themselves are changed in
+  Stage 21.
 
 **In this order:**
 
-1. Check "How a scan works now" against the SPA's `main`, and decide DN-29. Agree this stage before
-   any code is written.
-2. In `take-off-backend`: the `legend` Lambda, its route and permissions, with their tests. You run
+1. Check "How a scan works now" against the SPA's `main`. Agree this stage before any code is written.
+2. In `take-off-backend`: move the shared modules, with no change in what the API does, and check that
+   the existing tests pass. Then build the image and check that `tesserocr` loads and reads a legend in
+   it, run as a user other than root (`docker run --user`), as Lambda does, before the rest is written.
+3. In `take-off-backend`: the `legend` Lambda, its route and permissions, with their tests. Update
+   `tests/infra/test_api.py`, which expects the `Api` stack to have one Lambda and two log groups. You run
    `just check`, `just deploy dev` and `just integration dev`.
-3. In the SPA repository, on a branch: call the API, show symbols from their links, and remove the OCR
-   code and Tesseract.js, with their tests. Open a pull request; merge it when `check` passes, which
-   deploys the SPA to dev.
-4. The manual / sanity checks below.
+4. In the SPA repository, on a branch from an up-to-date `main`: call the API, cut the symbols as
+   above, and remove the OCR code and Tesseract.js, with their tests. Open a pull request; merge it
+   when `check` passes, which deploys the SPA to dev.
+5. The manual / sanity checks below.
 
 **Automated tests**
 
 - Unit (`take-off-backend`): a column with text gives its lines in order from the text layer, without
-  OCR, including on a page with a crop box and on a page with `/Rotate 90`; a column with no text (a
-  generated page with the legend as an image) is read by OCR; words just outside the column are left
-  out; the line cleaning gives the same results as the SPA's test cases; rows are divided as in the
-  SPA, and adjusted rows are used as given; points are converted to pixels at 288 DPI, from the crop
-  box; a missing or another user's project or file gives 404; a
-  file that isn't `ready` gives 409; too many boxes or a box outside the page gives 400.
-- Infra: the `legend` Lambda is a container image with a 25-second timeout; the route uses the JWT
-  authoriser; the role can write only under `legend/`.
-- Integration (`tests/integration/test_legend_scan.py`), with a fixture PDF that has a known legend:
-  - The scan returns the fixture's names in order, from the text layer, and a PNG symbol for each
-    row. A second fixture, with its legend as an image, is read by OCR.
+  OCR, including on a page with a crop box and on one with `/Rotate`; a column with no text (the image
+  fixture) is read by OCR; words just outside the column are left out; the cleaning of OCR's
+  lines gives the same results as the SPA's test cases, and names from the text keep "&", "," and a
+  number at the start; a column with nothing to read gives an empty list; points are
+  converted to pixels at 288 DPI, from the crop box; a missing or another user's project or file gives
+  404, and a caller who isn't approved 403; a file that isn't `ready` gives 409 with
+  the code `data_conflict`; 5 boxes are read, and 6 give 400, as does each other invalid request above; a
+  page past the drawing's last gives 404; a scan that runs out of time, in Poppler or in OCR, gives 504
+  with the code `timeout`, and leaves no files in `/tmp`. A box wholly
+  outside the page, or partly over any one of its four edges, gives 400, measured on the turned page; a
+  box exactly on the edges, or up to 0.1 point over, is read.
+  The API's own tests pass with the shared modules moved. `lambdas/legend/requirements.txt` matches
+  `uv.lock`, and the script's URL and checksum for `eng.traineddata` match the Dockerfile's.
+- Infra: the `legend` Lambda is an arm64 container image with a 25-second timeout and the environment
+  variables above; its build context holds only `common/` and `legend/`; the route uses the JWT
+  authoriser; the role can't write to the bucket or the table; the API's zip has no `legend/`.
+- Integration (`tests/integration/test_legend_scan.py`), with the legend fixtures:
+  - The text fixture's names come back in order, with `source` `text`, and so do the turned page's.
+    The image fixture's come back with `source` `ocr`.
+  - A scan of two boxes gives each box's names.
   - The second test user gets 404 for the first user's file.
-  - A scan finishes within 25 seconds, and its time is logged.
-- SPA unit: *Scan legend* sends the boxes in PDF points and makes items from the reply; an API error
-  shows the scan error and changes nothing; no code imports `tesseract.js`, and `package.json`
-  doesn't list it.
+  - After a scan, the project's folder and `project.json` are unchanged.
+  - A scan of 5 boxes on the image fixture, all read by OCR, finishes within 25 seconds, and its time is
+    logged.
+- SPA unit:
+  - *Scan legend* sends the names columns in PDF points and makes items from the reply; a 504 isn't
+    retried; an API error
+    shows the scan error and changes nothing, on a first scan and on a re-scan; adjusted rows are kept or
+    discarded, with the notice, as now.
+  - A first scan with no names in any box adds no items and shows the message. A re-scan with none removes
+    all of the drawing's scanned items and their marks, and keeps manual items, their marks and other
+    drawings' items. With names in only some boxes, only those give items, and the notice names the
+    others. No item is ever called "Item 1" to "Item 4" by a scan that didn't read that name.
+  - A box over each edge of the page is clipped before it is sent, and its symbol column and adjusted
+    rows with it; a box inside the page is sent unchanged; one with its names column off the page isn't
+    sent, and the other boxes still get their own names; with no box left, no request is made. The
+    clipped boxes are kept after a scan, but not after a failed one. A scan started on the preview waits
+    for the page to be drawn.
+  - With count marks on a scanned item, the warning is shown before any request, and cancelling sends
+    none and changes nothing; with marks only on manual items, or none, there is no warning; the
+    results replace all of the drawing's scanned items and their marks, and keep manual items, their
+    marks and other drawings' items.
+  - A click in Count mode places no mark while a scan is running, and places one once it has ended,
+    failed or been abandoned.
+  - While a scan is running, no box can be drawn, resized or removed (by button or key), no split line or
+    row moved, and *Clear Legend* does nothing; each works again once it has ended, failed or been
+    abandoned.
+  - A sixth box isn't added, and the message shows; a saved drawing with 6 boxes shows an error on
+    *Scan legend*, and sends no request.
+  - A new item is saved with its `rowRect` and no image. Symbols are cut once the page is drawn, not
+    from the preview; from the item's own `rowRect`, after the row boxes are adjusted; and not again on
+    returning to the page. An older item's `symbolDataUrl` is still shown.
+  - No code imports `tesseract.js`, and `package.json` doesn't list it.
 
 **Manual / sanity checks**
 
 - For each real sample drawing with a legend, scan it on dev and compare the names with those the SPA
   read before this stage (Stage 13's legend check): they are as good or better, and those from the
-  text layer match the drawing exactly.
-- Note the time of a scan of one box and of several.
+  text layer match the drawing exactly. Do the same with Stage 13's two stand-in scans, which use OCR.
+- Note the time and memory of a scan of one box and of several, both when the Lambda has just started
+  and after, and reduce the Lambda's memory if they allow.
+- Each item shows the right symbol, as sharp as before. Reload the tab: the symbols come back once the
+  page is drawn. Switch to another page and back: they show at once.
+- Draw a legend box past the edge of the page and scan it: the scan works, and the box is cut back to
+  the page.
 - The browser's network panel shows no request to `cdn.jsdelivr.net`.
-- A re-scan keeps unchanged items and their count marks, and warns before deleting any.
+- A re-scan of a legend with counted items warns before it starts. Cancelling changes nothing;
+  accepting replaces every scanned item and keeps those added with *Add Item*, with their counts.
+- Scan a box over a blank area of the drawing: no items are added, and the message shows. Do it again as
+  a re-scan of a legend with counted items: the warning shows first, then the scanned items and their
+  counts are removed, and those added with *Add Item* stay.
 - Legend items saved before this stage still show their symbols.
 
 ---
@@ -5021,6 +5212,9 @@ spaces. Nothing is saved: a reload empties the page. There is no page limit.
 - **Drawings and specifications are kept apart:** a specification is never offered as a drawing in the
   workspace, nor a drawing on the specification page. A specification is a second PDF in the project's
   `pdfs` list, so the workspace, which uses the first PDF (Stage 17), must use the first **drawing**.
+- **A specification can't be scanned for a legend.** The legend scan route (Stage 18) gives 400 for one,
+  before it renders or saves anything. The SPA never asks for this, because the workspace shows only
+  drawings.
 
 **Decisions for step 1** (record them in this stage before writing code):
 
@@ -5042,7 +5236,7 @@ spaces. Nothing is saved: a reload empties the page. There is no page limit.
 - `lambdas/common/keys.py`: `text_key(sub, project_id, file_id)`.
 - `lambdas/api/pdfs.py`: `kind` in the upload request (400 for any other value) and in the presigned
   POST's fields and conditions.
-- `lambdas/api/project_store.py`: each file's `kind` in the project's details. Deleting a
+- `lambdas/common/project_store.py`: each file's `kind` in the project's details. Deleting a
   project needs no change: it deletes every file `project.json` lists.
 - `lambdas/api/texts.py`: `GET /v1/projects/{id}/text/{fileId}` returns a 5-minute link to the text, as
   `images.py` does for images (Stage 16), with `Cache-Control: no-store`. 404 for another user's
@@ -5055,6 +5249,8 @@ spaces. Nothing is saved: a reload empties the page. There is no page limit.
 - `lambdas/failure_handler/handler.py`: keeps `kind` in the `failed` status it writes, and takes over
   and deletes the text file as it does the images. Whether the text exists comes from a listing, as for
   images.
+- `lambdas/legend/handler.py` (Stage 18): reads the file's `kind` from its `status.json`, and gives 400
+  for a specification. A file without a `kind` is a drawing.
 - `scripts/dev/make_test_pdfs.py`: a specification fixture, longer than 20 pages, with known text on
   each page.
 
@@ -5097,7 +5293,8 @@ In this order:
   an unknown one gives 400; the processing Lambda writes a specification's text, one string per page
   (an empty one for a page with no text), and no images; a drawing still gets images and no text; the
   page limit of each kind; a crashed run leaves no text or entry; the text route's link and its 404s;
-  deleting its project deletes its text.
+  deleting its project deletes its text; a legend scan of a specification gives 400,
+  and one of a drawing, with or without a `kind`, still works.
 - Infra: the two roles have exactly the access above.
 - Integration (`take-off-backend`, `tests/integration/test_specification.py`): upload the specification
   fixture; it reaches `ready`, and its text link returns each page's text, from the site's origin too;
@@ -5149,7 +5346,8 @@ one project at a time, and deletes that project when its draft is cleared or rep
   - Price lists, price memory and item types stay per user.
 - **The image cache** (AD-13) keeps several projects' images, and is no longer emptied when a project is
   created. The oldest entries are removed if the browser runs short of space, and a project's entries
-  when it is deleted.
+  when it is deleted. Legend symbols aren't in it: they are cut from the drawn page (Stage 18), and the
+  copies in memory are kept by project and drawing.
 - **The drawn pages kept in memory** (AD-44) are kept by project, so one project's page can't be shown
   in another. Now they are all freed when the drawing is cleared or replaced; step 1 decides whether
   to free them when another project is opened, or leave that to the 500 MB limit.
@@ -5169,7 +5367,8 @@ one project at a time, and deletes that project when its draft is cleared or rep
 
 The order of work, tests and checks are still to be written, before the stage starts. They must cover:
 two projects each showing only their own markup and Quote, in the workspace, `/table` and
-`/annotation`; and a change made just before switching project still being there on switching back.
+`/annotation`; a change made just before switching project still being there on switching back; and
+each project's legend items showing their own symbols after switching between projects.
 
 ---
 
@@ -5190,7 +5389,7 @@ run in GitHub Actions on every pull request.
 | 8.3 | The app renews the cookies while it is open; sign-out deletes them and the service worker; an account without access also loses the service worker |
 | 10 | Every `localStorage` key and IndexedDB database has the user's `sub` in its name, and old names are deleted at start-up |
 | 17 | *Upload PDF* creates a project and uploads the file to S3; the drawing is shown from SVG images that the server makes and the SPA downloads, once the PDF's status is `ready`. Drafts hold the project's ID instead of the PDF. *Clear Draft*, and choosing a different PDF, delete the project. Renaming the job renames the project |
-| 18 | *Scan legend* sends the legend boxes to the API, which returns each row's name and symbol; Tesseract.js is gone |
+| 18 | *Scan legend* sends the legend boxes to the API, which returns each box's names; Tesseract.js is gone. The SPA still cuts the symbols from the drawn page. A re-scan replaces every scanned item, and its warning comes before the scan |
 | 19 | A specification is uploaded to the project, and its text comes from the server. pdf.js is gone |
 | 20 | Several projects: a project list; *Clear Draft* keeps the project and also clears the Quote; the "Discard the existing draft?" prompt is gone. Drafts and Quotes are kept per project, and the single `takeoff_state_v2` is labelled with its project |
 
@@ -5225,8 +5424,8 @@ administrator has nothing to do. Claude has read and write access to the SPA rep
     (or `failed` when a test asks); and image download links that serve the fixture's SVGs. Each
     generated test PDF has matching SVGs, one per page with the same size and content, written by
     `global-setup.ts` beside the PDFs, so no test needs the server's renderer;
-  - legend scans (Stage 18): the scan route returns fixed names and symbols for each test PDF's
-    legend, so no test needs the server's OCR;
+  - legend scans (Stage 18): the scan route returns fixed names for each test PDF's legend, so no
+    test needs the server's OCR;
   - specifications (Stage 19): the text route and its download return fixed text for each test PDF;
   - a **signed-in** page by default: the fixture signs in once through the sign-in page, as a user
     would, then the test goes to the page it wants. Tests that need to start signed out ask for that.
@@ -5833,7 +6032,7 @@ the assumption is given; confirm it, or change the plan. When a decision is made
 | DN-4 | **Domain names**: the prod domain, and a separate non-production domain for test (and later, if wanted, dev) | Stage 25 (register both before it starts) | Stages 1–24 use the CloudFront and Cognito default domains; Stage 25 adds `<domain>` for prod and `<nonprod-domain>` for test, as in its domain pattern. | Affects CORS origins, Cognito callback URLs, Google/Facebook redirect URLs, and SES (AD-27). Prod should open to users only after Stage 25, because the site origin changes. |
 | DN-10 | **Project name rules** and **maximum projects per user** | Stage 9 | 1–100 characters, any printable characters; no project limit. | A limit keeps `projects.json` small and fast to rewrite. |
 | DN-11 | **JSON data file names and schemas** | Stage 11 | Accept any JSON object up to 1 MB until schemas are supplied. | Must come from the front-end team. Without schemas the API checks only size and JSON syntax. |
-| DN-13 | **Lambda memory sizes** (P-4) | Stage 23 | 3,008 MB processing, rendering 2 pages at once (Stage 14.1; 2 GB until then), to become 6 GB and 3 pages at once when the account's Lambda memory quota (3,008 MB for now) is raised, 512 MB API, 256 MB failure handler. | Set from Power Tuning results; for the processing Lambda, the memory and the number of pages at once are tuned together. |
+| DN-13 | **Lambda memory sizes** (P-4) | Stage 23 | 3,008 MB processing, rendering 2 pages at once (Stage 14.1; 2 GB until then), to become 6 GB and 3 pages at once when the account's Lambda memory quota (3,008 MB for now) is raised, 512 MB API, 256 MB failure handler, 3,008 MB legend scan (Stage 18). | Set from Power Tuning results; for the processing Lambda, the memory and the number of pages at once are tuned together. |
 | DN-14 | **Reserved concurrency** for dev and test | Stage 23 | e.g. 10 per Lambda in dev and test. | Protects prod in the shared account (AD-14). Too low a value makes integration tests slow or flaky. |
 | DN-15 | **Cost targets**, **budget alert amount** and **alarm recipients** | Stage 23 | None yet. | Cost targets are an open question in the requirements. |
 | DN-16 | **Log retention** periods | Stage 1 (review in Stage 23) | 30 days in dev and test, 1 year in prod; applied to the API log groups from Stage 1. | May be driven by compliance needs (DN-18). |
@@ -5843,7 +6042,6 @@ the assumption is given; confirm it, or change the plan. When a decision is made
 | DN-24 | **Prod access at launch**: invitation-only or open to anyone who signs up | Before prod launch | Invitation-only, with users approved by the administrator (Stage 6). | If many people are added, or by people without AWS access, an admin page would replace the script. |
 | DN-27 | **SPA releases to test and prod**: what starts them, and who approves prod | Stage 24 | test: by the pipeline, run by hand, promoting a build already deployed to dev. prod: by hand, with `just upload-site prod`. | On the Free plan a prod role would let anyone who can push to the SPA's `main` deploy to prod (AD-36). The Team plan could enforce approval on `main`, so two people agree to everything released from it. Required reviewers on an environment need a public repository on Free, Pro and Team. Reconsider before launch. |
 | DN-28 | **Where each kind of data is kept**: only in the browser, both on the server and in the browser, or only on the server; and how two places editing one project are handled | Stage 22 | Server and browser: project data (markup and the Quote). Browser only: view settings, the last project opened, recent catalogue choices and imported catalogues. Open: price lists, remembered prices, consumer unit prices and the user's own item types (user-wide, not per project), either browser only or server and browser. Conflicts: `If-Match` on data file saves, refusing a stale save. | Data kept only in the browser is lost if the browser's data is cleared, and isn't on other devices. A browser copy of server data shows it quickly and keeps unsaved changes, but must be kept in step with the server. User-wide data on the server needs a user-level data file and route. |
-| DN-29 | **How a legend scan runs on the server**: whether the API call waits for the result, and where symbol images are kept | Stage 18 | The call waits (25-second timeout). Symbols are PNG files in the project's folder, downloaded with short-lived links and kept in the browser. | A background scan with a status file, like the images, avoids the time limit but adds polling. Symbols returned inside the reply, as data URLs, are simpler but make the markup much larger, against Stage 22's 1 MB limit. |
 
 ---
 
@@ -5853,7 +6051,8 @@ the assumption is given; confirm it, or change the plan. When a decision is made
   developer machine. Only the SPA has a pipeline (Stage 7).
 - **Automatic detection of symbols** in drawings, to be added later. It runs on the server from the
   uploaded PDF (its vector paths, or a raster made from it at a known DPI), not from the display
-  images, so the display format doesn't limit it. Stage 18's legend symbols would be its templates.
+  images, so the display format doesn't limit it. The legend symbols would be its templates, cut
+  from the PDF with the row rectangles saved in the legend items (Stage 18).
 - **Deleting one PDF** from a project, in the API and the SPA (moved out of Stage 17 on 2026-12-22).
   Until then only a whole project can be deleted. When `DELETE /v1/projects/{id}/pdfs/{fileId}` is
   built, it must handle:

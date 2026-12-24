@@ -259,8 +259,10 @@ Streaming the PDF to pdf.js in the browser would change nothing, but the goal ru
 4. **Treat the stored PDF as the source for everything except display:**
    - legends (Stage 18): the PDF's text layer first (Poppler's `pdftotext -cropbox -bbox-layout`,
      no new licence, or `pdfplumber`, MIT), with Tesseract only where there is no text. Checked with
-     Poppler 25.03.0: `pdftotext` uses the media box unless given `-cropbox`, and doesn't apply
-     `/Rotate`, so a rotated page's rectangle must be turned back to the unrotated page first;
+     Poppler 25.03.0 and 24.08.0: `pdftotext` uses the media box unless given `-cropbox`, and gives
+     the words' positions with `/Rotate` applied, so they match the displayed page and a rotated
+     page's rectangle needs no turning (corrected on 2026-12-24). The page width and height it gives
+     are not turned;
    - symbol detection (future): on the server, from the PDF;
    - export of the marked-up PDF: **needs no PDF.** Today's `exportPdf.ts` renders each page with its
      marks to a canvas at 288 DPI, saves it as a JPEG, and puts the JPEGs into a new PDF with pdf-lib.

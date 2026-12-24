@@ -372,5 +372,6 @@ Every route needs a valid access token (401 otherwise) and an authorised user (4
 | `POST /v1/projects/{id}/pdfs` | Get a presigned upload for a new PDF. |
 | `DELETE /v1/projects/{id}/pdfs/{fileId}` | Delete one file: its PDF, its images and its status file. Not built yet (development plan, *Not covered by this plan*). |
 | `GET /v1/projects/{id}/images/{fileId}/{n}` | Get short-lived download URLs for a page's SVG and its preview. |
+| `POST /v1/projects/{id}/files/{fileId}/legend-scan` | Read the names in up to 5 legend boxes on a page (the `legend` Lambda, AD-45). Saves nothing. 409 with the code `data_conflict` if the file isn't `ready`; 504 with the code `timeout` if it takes too long. Not built yet (Stage 18). |
 | `GET /v1/projects/{id}/data/{name}` | Read a JSON data file. |
 | `PUT /v1/projects/{id}/data/{name}` | Save a JSON data file (validated on the server, at most 1 MB). |
