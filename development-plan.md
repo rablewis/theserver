@@ -4849,7 +4849,10 @@ In this order:
 
 ## Stage 18: Move legend scanning to server
 
-**Status: in progress.** Agreed 2026-12-24; steps 1 and 2 are done.
+**Status: complete** (2026-12-25). Deployed to dev (`take-off-backend` commits `7bd4cbd` and `99340f1`;
+SPA pull request #305, merged as `52210c5`); `just integration dev` and the SPA's `check` pass, and all
+the manual / sanity checks are complete. A scan of 5 boxes read by OCR took 3.3 seconds on
+dev.
 
 **Goal:** the names in a legend are read on the server, from the uploaded PDF, instead of in the
 browser. The OCR code and Tesseract.js are removed from the SPA. The SPA still cuts out the symbols,
@@ -5055,8 +5058,9 @@ In the SPA:
 already covers:
 
 - the `legend` Lambda (container image, arm64, 3,008 MB of memory, 25-second timeout) and its log group.
-  The memory is the account's limit for now, and also sets the CPU; reduce it if the measured scan
-  times allow;
+  The memory is the account's limit for now, and also sets the CPU. 1,769 MB (one full vCPU) was tried on
+  dev on 2026-12-24: the integration test's scan of 5 boxes read by OCR took 4.8 seconds, against 3.3 at
+  3,008 MB, and would cost only about 14% less, so it was put back;
 - the Lambda's environment variables:
   - `POWERTOOLS_SERVICE_NAME`: `takeoff-legend`, the service name in its logs;
   - `TAKEOFF_ENV`: the environment's name;
@@ -6032,7 +6036,7 @@ the assumption is given; confirm it, or change the plan. When a decision is made
 | DN-4 | **Domain names**: the prod domain, and a separate non-production domain for test (and later, if wanted, dev) | Stage 25 (register both before it starts) | Stages 1–24 use the CloudFront and Cognito default domains; Stage 25 adds `<domain>` for prod and `<nonprod-domain>` for test, as in its domain pattern. | Affects CORS origins, Cognito callback URLs, Google/Facebook redirect URLs, and SES (AD-27). Prod should open to users only after Stage 25, because the site origin changes. |
 | DN-10 | **Project name rules** and **maximum projects per user** | Stage 9 | 1–100 characters, any printable characters; no project limit. | A limit keeps `projects.json` small and fast to rewrite. |
 | DN-11 | **JSON data file names and schemas** | Stage 11 | Accept any JSON object up to 1 MB until schemas are supplied. | Must come from the front-end team. Without schemas the API checks only size and JSON syntax. |
-| DN-13 | **Lambda memory sizes** (P-4) | Stage 23 | 3,008 MB processing, rendering 2 pages at once (Stage 14.1; 2 GB until then), to become 6 GB and 3 pages at once when the account's Lambda memory quota (3,008 MB for now) is raised, 512 MB API, 256 MB failure handler, 3,008 MB legend scan (Stage 18). | Set from Power Tuning results; for the processing Lambda, the memory and the number of pages at once are tuned together. |
+| DN-13 | **Lambda memory sizes** (P-4) | Stage 23 | 3,008 MB processing, rendering 2 pages at once (Stage 14.1; 2 GB until then), to become 6 GB and 3 pages at once when the account's Lambda memory quota (3,008 MB for now) is raised, 512 MB API, 256 MB failure handler, 3,008 MB legend scan (Stage 18; 1,769 MB was tried, and was about 45% slower for about 14% less cost). | Set from Power Tuning results; for the processing Lambda, the memory and the number of pages at once are tuned together. |
 | DN-14 | **Reserved concurrency** for dev and test | Stage 23 | e.g. 10 per Lambda in dev and test. | Protects prod in the shared account (AD-14). Too low a value makes integration tests slow or flaky. |
 | DN-15 | **Cost targets**, **budget alert amount** and **alarm recipients** | Stage 23 | None yet. | Cost targets are an open question in the requirements. |
 | DN-16 | **Log retention** periods | Stage 1 (review in Stage 23) | 30 days in dev and test, 1 year in prod; applied to the API log groups from Stage 1. | May be driven by compliance needs (DN-18). |

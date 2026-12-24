@@ -26,13 +26,14 @@ requirements, architecture decisions and designs for everything Take-off needs i
 
 ## Status
 
-As of 2026-12-23, Stages 0 to 17 of the [development plan](development-plan.md) are complete, and
+As of 2026-12-25, Stages 0 to 18 of the [development plan](development-plan.md) are complete, and
 all but Stage 13 are deployed to the **dev** environment: the API skeleton, site hosting, the data
 bucket, sign-in with email accounts, API authentication and authorisation, a pipeline that deploys
 the real SPA to dev, sign-in and API calls in the SPA, projects in the API, each user's saved work
 kept apart in the browser, saving a project's data files through the API, uploading PDFs, making
 each page's images on the server, marking a PDF as failed if making its images crashes, short-lived
-links for downloading a page's images, and showing those images in the SPA instead of the PDF.
+links for downloading a page's images, showing those images in the SPA instead of the PDF, and
+reading legends on the server.
 
 - **Deferred:** Google and Facebook sign-in (Stages 4.1 and 4.2), to be done by Stage 24.
 - **Done:** Stage 8.1, a spike that confirmed CloudFront's signed cookies behave as AD-39 assumes;
@@ -51,10 +52,11 @@ links for downloading a page's images, and showing those images in the SPA inste
   move to 3 pages at once at 6 GB when the account's Lambda memory quota is raised); Stage 15
   (2026-12-21), which marks a PDF `failed` if the run making its images crashes or times out, so
   that it never stays in `processing`; Stage 16 (2026-12-21), which gives a project's owner
-  5-minute links for downloading each page's SVG and preview straight from S3; and Stage 17
+  5-minute links for downloading each page's SVG and preview straight from S3; Stage 17
   (2026-12-23), in which the SPA uploads each drawing PDF to a project and shows the server's images
-  of it, instead of opening and keeping the PDF in the browser.
-- **Next:** Stage 18, which moves legend scanning to the server.
+  of it, instead of opening and keeping the PDF in the browser; and Stage 18 (2026-12-25), which
+  reads the names in a drawing's legend on the server instead of in the browser.
+- **Next:** Stage 19, which reads specifications on the server.
 - **test and prod** are set up in Stage 24.
 
 Each stage in the plan shows its own status. Questions that are still open are listed in

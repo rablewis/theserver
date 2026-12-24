@@ -328,7 +328,7 @@ sequenceDiagram
     S3-->>Proc: ObjectCreated event (key starts users/ and ends .pdf)
     Proc->>Proc: check the key is users/{sub}/projects/{id}/pdf/{fileId}.pdf (ignore any other)
     Proc->>S3: set the PDF ready in project.json
-    Proc->>S3: write images/{fileId}/status.json (processing; pending, then ready, in project.json)
+    Proc->>S3: write images/{fileId}/status.json (processing), listed in project.json (pending, then ready)
     Proc->>S3: read PDF, write images/{fileId}/{n}.svg and {n}.png (each pending, then ready)
     Proc->>S3: write status.json (ready or failed)
     loop until ready or failed
