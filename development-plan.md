@@ -2869,7 +2869,7 @@ In this order:
 **Python files**
 
 - `lambdas/api/data_files.py`: `GET` and `PUT /v1/projects/{id}/data/{name}`.
-  - The allowed names are those with a schema: `takeoff` and `quote` (the files Stage 22 uses). Any
+  - The allowed names are those with a schema: `takeoff` and `quote` (the files Stage 21 uses). Any
     other name, including one such as `../x`, gives 400.
   - A body over 1 MB (1,048,576 bytes) gives 413. A body that isn't JSON, or isn't a JSON object,
     gives 400.
@@ -3333,7 +3333,7 @@ say little.
     rest. A site's storage is "best effort" unless it asks for persistent storage
     (`navigator.storage.persist()`), and best-effort storage can be cleared all at once when the
     disk is short of space; the drawings are then downloaded again, which costs time, not data.
-    Stage 20 decides whether to ask.
+    Stage 22 decides whether to ask.
   - **Keeping it zipped** would cut the cache to about a sixth: the SVG saved as a gzip file
     without `Content-Encoding`, so the browser keeps it as downloaded, and unzipped by the SPA
     (`DecompressionStream`) each time it is drawn. That costs a little time on every open, and
@@ -4513,7 +4513,7 @@ it. No drawing PDF is opened or kept in the browser (DA-4, DA-7, DA-8).
 in the browser, it uploads it to a project instead. Where it now deletes a saved PDF, it deletes the
 project instead. Where it now draws from the PDF, it draws from the server's images. As now, a user
 has one drawing PDF open at a time, so the SPA uses one project at a time, with one PDF. Working with
-several projects is Stage 20.
+several projects is Stage 22.
 
 **Specifications are Stage 19.** Until then `/specification` works as now: it opens a file chosen on
 the user's computer and reads its text with pdf.js, in the browser. That is the only exception to
@@ -4662,7 +4662,7 @@ has read and write access to the SPA repository.
   most one project: about 55 MB for 20 average pages, and about 260 MB for 20 of the most complex.
 - A cache error is treated as "not cached". If a draft can't be saved because the browser's storage is
   full, the SPA empties the cache and tries again, because the markup matters more.
-- It is kept across sign-out. The oldest entries aren't removed one by one; Stage 20 adds that.
+- It is kept across sign-out. The oldest entries aren't removed one by one; Stage 22 adds that.
 
 **Temporary: drafts saved during development.** Drafts saved before this stage hold a PDF and no
 project. When one is opened, the SPA uploads its PDF as if it had just been selected, gives the
@@ -4700,7 +4700,7 @@ project the draft's job name, and keeps the markup.
   the API or a Lambda would be incomplete, and the script would then skip the project.
 
 **What this doesn't do.** The markup (legend, marks, measurements, areas, annotations and the Quote)
-is still kept only in the browser: Stage 22 saves it to the server. Legend scanning still runs in the
+is still kept only in the browser: Stage 21 saves it to the server. Legend scanning still runs in the
 browser until Stage 18. Working offline still waits for Stage 26. One PDF can't be deleted without its
 project (*Not covered by this plan*).
 
@@ -5092,7 +5092,7 @@ HTTP APIs, and `Takeoff-boundary` the reads. Each new resource is added to `test
 - `docs/requirements.md` (the re-scan rules, what happens when no text is found, and where names are
   read), `docs/validation-rules.md`,
   `docs/end-to-end-tests.md`, `README.md` and `CLAUDE.md`. The end-to-end tests themselves are changed in
-  Stage 21.
+  Stage 20.
 
 **In this order:**
 
@@ -5233,7 +5233,7 @@ spaces. Nothing is saved: a reload empties the page. There is no page limit.
 - **No project open.** Recommended: the specification page asks the user to upload a drawing first,
   because the SPA uses one project at a time, made for its drawing (Stage 17).
 - **What *Clear Draft* does to specifications.** In the workspace it deletes the project (Stage 17), and
-  so its specifications too. Decide whether that is acceptable until Stage 20, which stops it.
+  so its specifications too. Decide whether that is acceptable until Stage 22, which stops it.
 
 **Python files** (in `take-off-backend`)
 
@@ -5315,68 +5315,7 @@ In this order:
 
 ---
 
-## Stage 20: Several projects in the SPA
-
-**Status: not started.** Moved out of Stage 17 on 2026-12-22, to keep that stage's changes to the SPA
-small.
-
-**Goal:** a user can keep several projects, each with its own drawing, markup and Quote, and open any
-of them.
-
-**Before this stage:** Stages 17 to 19 are complete: the SPA uploads drawings and specifications to
-one project at a time, and deletes that project when its draft is cleared or replaced.
-
-**How it works after this stage**
-
-- **A project list** (`GET /v1/projects`) lets the user open one of their projects. The workspace shows
-  which is open, and the last one opened is remembered per user, through the storage module. If it no
-  longer exists (404), it is forgotten and the list is shown.
-- **Uploading a PDF** always creates a new project, and leaves the others alone, so the "Discard the
-  existing draft?" prompt goes. Choosing the same PDF again also creates a new project.
-- **Clear Draft** (decided 2026-12-22) deletes the open project's markup and its Quote from the browser,
-  and closes the project. The project, its name, its PDF and its images stay on the server, so opening
-  it again shows the drawing with no markup and an empty Quote.
-- **Drafts** are keyed by project ID instead of the file's name, size and date.
-- **The other saved state.** Three `localStorage` entries hold one copy per user, so one project's work
-  could be shown in another. They change with the drafts:
-  - `takeoff_state_v2` (the open project's markup, also read by `/table` and `/annotation`) stays a
-    single copy, labelled with its project's ID, and is ignored if that isn't the open project. The
-    open project's draft is saved before another project is opened. One copy per project would fill
-    `localStorage` (about 5 MB for the site), because markup saved before
-    Stage 18 holds each legend symbol as a PNG;
-  - `takeoff_table_v1` (the Quote) is kept per project, as Stage 22 expects;
-  - `takeoff_current_doc` holds the open project.
-  - `/table` keeps saving to the project it opened with, even if another tab opens a different one.
-  - Price lists, price memory and item types stay per user.
-- **The image cache** (AD-13) keeps several projects' images, and is no longer emptied when a project is
-  created. The oldest entries are removed if the browser runs short of space, and a project's entries
-  when it is deleted. Legend symbols aren't in it: they are cut from the drawn page (Stage 18), and the
-  copies in memory are kept by project and drawing.
-- **The drawn pages kept in memory** (AD-44) are kept by project, so one project's page can't be shown
-  in another. Now they are all freed when the drawing is cleared or replaced; step 1 decides whether
-  to free them when another project is opened, or leave that to the 500 MB limit.
-- **Existing work:** the draft, Quote and images of the project open before this stage are kept, under
-  its project ID.
-
-**Decisions for step 1** (record them in this stage before writing code):
-
-- **Deleting a project.** *Clear Draft* no longer does it, so without an option in the project list a
-  user couldn't delete a project at all. Recommended: add one, which asks first, because it deletes the
-  only copy of the markup, and also removes the project's draft, Quote and cached images.
-- **Persistent storage** (left open by Stage 13): whether to call `navigator.storage.persist()`.
-  Recommended: no. Images can be downloaded again, and the markup is at no more risk than before until
-  Stage 22 saves it on the server.
-
-**Python files:** none. **AWS resources:** none.
-
-The order of work, tests and checks are still to be written, before the stage starts. They must cover:
-two projects each showing only their own markup and Quote, in the workspace, `/table` and
-`/annotation`; a change made just before switching project still being there on switching back; and
-each project's legend items showing their own symbols after switching between projects.
-
----
-
-## Stage 21: Update end-to-end tests
+## Stage 20: Update end-to-end tests
 
 **Status: not started.**
 
@@ -5395,7 +5334,6 @@ run in GitHub Actions on every pull request.
 | 17 | *Upload PDF* creates a project and uploads the file to S3; the drawing is shown from SVG images that the server makes and the SPA downloads, once the PDF's status is `ready`. Drafts hold the project's ID instead of the PDF. *Clear Draft*, and choosing a different PDF, delete the project. Renaming the job renames the project |
 | 18 | *Scan legend* sends the legend boxes to the API, which returns each box's names; Tesseract.js is gone. The SPA still cuts the symbols from the drawn page. A re-scan replaces every scanned item, and its warning comes before the scan |
 | 19 | A specification is uploaded to the project, and its text comes from the server. pdf.js is gone |
-| 20 | Several projects: a project list; *Clear Draft* keeps the project and also clears the Quote; the "Discard the existing draft?" prompt is gone. Drafts and Quotes are kept per project, and the single `takeoff_state_v2` is labelled with its project |
 
 So `01-loading.test.ts` checks that the workspace is "reachable without signing in", and every other
 test that opens a page reaches only the sign-in page, or the error page when there is no
@@ -5404,7 +5342,7 @@ and `22` when this stage was written) use names that Stage 10 changed. Every tes
 (`loadPdf`) expects it to be rendered in the browser, which Stage 17 stopped. `14-offline.test.ts`
 expects the app to work offline.
 
-**Before this stage:** Stages 17 to 20 are complete. Nothing in AWS changes, and the
+**Before this stage:** Stages 17 to 19 are complete. Nothing in AWS changes, and the
 administrator has nothing to do. Claude has read and write access to the SPA repository.
 
 **How it works**
@@ -5534,18 +5472,20 @@ request)
 
 ---
 
-## Stage 22: Store all project data on the server
+## Stage 21: Store all project data on the server
 
 **Status: not started.**
 
 **Goal:** everything a user enters for a project (legend, counts, measurements, areas, annotations,
-prices and the Quote) is saved on the server as the project's JSON data files, so it is safe and
-there on any browser (AP-1, AP-2, DA-4). Some data may stay only in the browser, and some may be
+prices and the Quote) is saved on the server as the project's JSON data files, so it no longer
+depends on the browser's copy (AP-1, AP-2, DA-4). Opening a project on another browser waits for
+Stage 22's project list (decided 2026-12-28). Some data may stay only in the browser, and some may be
 kept both on the server and in the browser: which is still to be decided (DN-28).
 
-**Before this stage:** Stage 21 is complete. Stage 11's API saves and returns a project's data files,
-and since Stage 20 the SPA's drafts are kept per project. Claude has read and write access to the
-SPA repository.
+**Before this stage:** Stage 20 is complete. Stage 11's API saves and returns a project's data files.
+The SPA still uses one project at a time, and deletes it, with its data files, when its draft is
+cleared or replaced (Stage 17); Stage 22 changes that. Claude has read and write access to the SPA
+repository.
 
 **Where each kind of data is kept.** Each kind of data the SPA saves is kept in one of three ways:
 
@@ -5556,7 +5496,7 @@ SPA repository.
   (Stage 26).
 - **Server only:** read from the server each time; the browser holds it only in memory.
 
-What the SPA keeps in the browser (from Stage 10's table, with the changes of Stages 17 and 20; check it
+What the SPA keeps in the browser (from Stage 10's table, with the changes of Stage 17; check it
 again in step 1), and a proposal for each. The proposals are for DN-28, not decisions:
 
 | Data | Belongs to | Proposal |
@@ -5599,9 +5539,15 @@ Anything kept in the browser, either way, is still kept per user (Stage 10).
   saved before Stage 17 were moved to projects then.
 - **Deleting a project** already deletes its data files (Stage 9), and the SPA removes its browser
   copy.
+- ***Clear Draft*, and choosing a different PDF, also remove the Quote** (decided 2026-12-28), in the
+  browser and on the server, so it can't be saved to the next project. Each still deletes the project on the server (Stage 17), which
+  deletes the server's Quote with the other data files; then it removes the draft and
+  `takeoff_table_v1` from the browser. If the project can't be deleted, an error is shown and
+  everything is kept, as now. Any save still waiting is cancelled first.
 
-**What this doesn't do.** Working offline still waits for Stage 26: the browser copy covers a short
-loss of connection, not working offline. Data that stays in the browser isn't backed up.
+**What this doesn't do.** Another browser can't open the project until Stage 22. Working offline still
+waits for Stage 26: the browser copy covers a short loss of connection, not working offline. Data that stays in the browser
+isn't backed up.
 
 **SPA changes** (in the SPA repository)
 
@@ -5609,9 +5555,11 @@ loss of connection, not working offline. Data that stays in the browser isn't ba
   copy, the saved and unsaved state, and retries.
 - The workspace, `/table` and `/annotation`: read and write project data through it, not
   `localStorage` or the draft directly; show when changes aren't saved.
+- *Clear Draft*, and choosing a different PDF, also remove the Quote. The "Discard the existing draft?"
+  prompt says so.
 - Anything moved to the server under DN-28 for user-wide data (price lists, item types).
-- The end-to-end fixture (Stage 21): stubs the data file routes, kept in memory per test.
-- `docs/requirements.md` (Saving, and what is kept where) and `CLAUDE.md` (Persistence).
+- The end-to-end fixture (Stage 20): stubs the data file routes, kept in memory per test.
+- `docs/requirements.md` (Saving, *Clear Draft*, and what is kept where) and `CLAUDE.md` (Persistence).
 
 **Python files** (in `take-off-backend`)
 
@@ -5647,13 +5595,16 @@ In this order:
 - SPA unit tests: changes are saved after the delay and when the tab is hidden; only changed files
   are sent; a failed save keeps the browser copy, shows "not saved" and retries; 413 and 400 aren't
   retried; 412 offers to reload; opening a project sends a newer unsaved copy first; existing browser
-  work is moved to the server once.
-- End-to-end: markup and the Quote made in one browser context appear in a second, new context for
-  the same user; a failed save shows "not saved", and the change is saved when the API answers again.
+  work is moved to the server once; *Clear Draft*, and choosing a different PDF, remove the
+  Quote and cancel a waiting save, and keep everything if the project can't be deleted.
+- End-to-end: with the browser's copy of the markup and Quote removed, reloading the project shows them
+  from the server; after *Clear Draft*, or choosing a different PDF, the new project starts with an empty Quote; a failed save
+  shows "not saved", and the change is saved when the API answers again.
 
 **Manual / sanity checks**
 
-- Mark up a drawing and fill in the Quote, then sign in on another browser: everything is there.
+- Mark up a drawing and fill in the Quote: both are in the project's data files in S3. *Clear Draft*
+  removes them, and the next project's Quote is empty. The same goes for choosing a different PDF.
 - Make changes, stop the connection (developer tools, offline), make more, reconnect: they are saved
   without anything lost.
 - Edit the same project in two tabs: the second save is refused, and the tab offers to reload (if
@@ -5661,6 +5612,78 @@ In this order:
 - In S3, the project's data files match `data-design.md`, and earlier saves are kept as versions.
 - The SPA's existing features still work for a signed-in user (the list in Stage 7's checks, apart
   from working offline, which waits for Stage 26).
+
+---
+
+## Stage 22: Several projects in the SPA
+
+**Status: not started.** Moved out of Stage 17 on 2026-12-22, to keep that stage's changes to the SPA
+small, and after Stage 21 on 2026-12-28.
+
+**Goal:** a user can keep several projects, each with its own drawing, markup and Quote, and open any
+of them.
+
+**Before this stage:** Stages 17 to 21 are complete: the SPA uploads drawings and specifications to
+one project at a time, saves the project's markup and Quote on the server, and deletes that project
+when its draft is cleared or replaced.
+
+**How it works after this stage**
+
+- **A project list** (`GET /v1/projects`) lets the user open one of their projects. The workspace shows
+  which is open, and the last one opened is remembered per user, through the storage module. If it no
+  longer exists (404), it is forgotten and the list is shown.
+- **Other browsers** (decided 2026-12-28): the list shows the user's projects on any browser they sign in
+  on, and opening one loads its images, markup and Quote from the server.
+- **Uploading a PDF** always creates a new project, and leaves the others alone, so the "Discard the
+  existing draft?" prompt goes. Choosing the same PDF again also creates a new project.
+- **Clear Draft** (decided 2026-12-22 and 2026-12-28) deletes the open project's markup and its Quote,
+  both in the browser and on the server, and closes the project. The project, its
+  name, its PDF and its images stay on the server, so opening it again, on any browser, shows
+  the drawing with no markup and an empty Quote.
+  - The server's copy is cleared first, by saving empty `takeoff` and `quote` files with the existing
+    `PUT`, so the API doesn't change. If that fails, an error is shown and the browser's copy is kept.
+    Any save still waiting is cancelled first. Earlier saves stay as S3 versions (AD-12).
+- **Drafts** are keyed by project ID instead of the file's name, size and date.
+- **The other saved state.** Three `localStorage` entries hold one copy per user, so one project's work
+  could be shown in another. They change with the drafts:
+  - `takeoff_state_v2` (the open project's markup, also read by `/table` and `/annotation`) stays a
+    single copy, labelled with its project's ID, and is ignored if that isn't the open project. The
+    open project's draft is saved before another project is opened. One copy per project would fill
+    `localStorage` (about 5 MB for the site), because markup saved before
+    Stage 18 holds each legend symbol as a PNG;
+  - `takeoff_table_v1` (the Quote) is kept per project, like its data file on the server
+    (Stage 21);
+  - `takeoff_current_doc` holds the open project.
+  - `/table` keeps saving to the project it opened with, even if another tab opens a different one.
+  - Price lists, price memory and item types stay per user.
+- **The image cache** (AD-13) keeps several projects' images, and is no longer emptied when a project is
+  created. The oldest entries are removed if the browser runs short of space, and a project's entries
+  when it is deleted. Legend symbols aren't in it: they are cut from the drawn page (Stage 18), and the
+  copies in memory are kept by project and drawing.
+- **The drawn pages kept in memory** (AD-44) are kept by project, so one project's page can't be shown
+  in another. Now they are all freed when the drawing is cleared or replaced; step 1 decides whether
+  to free them when another project is opened, or leave that to the 500 MB limit.
+- **Existing work:** the draft, Quote and images of the project open before this stage are kept, under
+  its project ID.
+
+**Decisions for step 1** (record them in this stage before writing code):
+
+- **Deleting a project.** *Clear Draft* no longer does it, so without an option in the project list a
+  user couldn't delete a project at all. Recommended: add one, which asks first, because it deletes the
+  markup and Quote from the server too, and also removes the project's draft, Quote and cached images.
+- **Persistent storage** (left open by Stage 13): whether to call `navigator.storage.persist()`.
+  Recommended: no. Images can be downloaded again, and the markup is saved on
+  the server (Stage 21).
+
+**Python files:** none. **AWS resources:** none.
+
+The order of work, tests and checks are still to be written, before the stage starts. They must cover:
+two projects each showing only their own markup and Quote, in the workspace, `/table` and
+`/annotation`; a change made just before switching project still being there on switching back; and
+each project's legend items showing their own symbols after switching between projects; a project marked up in one browser
+opening in a second with its markup and Quote; and a project cleared with *Clear Draft* opening with
+neither, in both browsers. The end-to-end tests and their fixture (Stage 20) must be updated for the
+project list, the new *Clear Draft* and the removed "Discard the existing draft?" prompt.
 
 ---
 
@@ -6045,7 +6068,7 @@ the assumption is given; confirm it, or change the plan. When a decision is made
 | DN-19 | **Release process for the server side**: manual `just deploy` or a CI/CD pipeline, and how changes are promoted dev → test → prod. (The SPA has a pipeline from Stage 7; see DN-27.) | Stage 24 | Manual deploys from a developer machine. | A pipeline would run the infra and unit tests on every change and the integration suite before promotion. It would need far wider AWS permissions than the SPA's. |
 | DN-24 | **Prod access at launch**: invitation-only or open to anyone who signs up | Before prod launch | Invitation-only, with users approved by the administrator (Stage 6). | If many people are added, or by people without AWS access, an admin page would replace the script. |
 | DN-27 | **SPA releases to test and prod**: what starts them, and who approves prod | Stage 24 | test: by the pipeline, run by hand, promoting a build already deployed to dev. prod: by hand, with `just upload-site prod`. | On the Free plan a prod role would let anyone who can push to the SPA's `main` deploy to prod (AD-36). The Team plan could enforce approval on `main`, so two people agree to everything released from it. Required reviewers on an environment need a public repository on Free, Pro and Team. Reconsider before launch. |
-| DN-28 | **Where each kind of data is kept**: only in the browser, both on the server and in the browser, or only on the server; and how two places editing one project are handled | Stage 22 | Server and browser: project data (markup and the Quote). Browser only: view settings, the last project opened, recent catalogue choices and imported catalogues. Open: price lists, remembered prices, consumer unit prices and the user's own item types (user-wide, not per project), either browser only or server and browser. Conflicts: `If-Match` on data file saves, refusing a stale save. | Data kept only in the browser is lost if the browser's data is cleared, and isn't on other devices. A browser copy of server data shows it quickly and keeps unsaved changes, but must be kept in step with the server. User-wide data on the server needs a user-level data file and route. |
+| DN-28 | **Where each kind of data is kept**: only in the browser, both on the server and in the browser, or only on the server; and how two places editing one project are handled | Stage 21 | Server and browser: project data (markup and the Quote). Browser only: view settings, the last project opened, recent catalogue choices and imported catalogues. Open: price lists, remembered prices, consumer unit prices and the user's own item types (user-wide, not per project), either browser only or server and browser. Conflicts: `If-Match` on data file saves, refusing a stale save. | Data kept only in the browser is lost if the browser's data is cleared, and isn't on other devices. A browser copy of server data shows it quickly and keeps unsaved changes, but must be kept in step with the server. User-wide data on the server needs a user-level data file and route. |
 
 ---
 
