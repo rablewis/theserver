@@ -5196,82 +5196,200 @@ PDF is opened in the browser at all, and pdf.js is removed from the SPA.
 **Before this stage:** Stages 17 and 18 are complete: the SPA uploads a drawing to a project, and
 polls for its status. Claude has read and write access to the SPA repository.
 
-**How it works now** (SPA `main` at `ecf7177`; check it again in step 1): `/specification` opens a PDF
+**How it works now** (SPA `main` at `52210c5`; check it again in step 1): `/specification` opens a PDF
 from the user's computer, pdf.js extracts each page's text (`src/lib/pdf/extract-text.ts`), and the
 page shows it for searching and highlighting. The text of a page is one line, its pieces joined with
 spaces. Nothing is saved: a reload empties the page. There is no page limit.
 
 **How it works after this stage**
 
-- **Upload.** A specification is uploaded to the open project as a drawing is (Stage 12), marked as a
-  specification. The SPA polls for its status, as for a drawing (Stage 17).
-- **Reading the text.** The processing Lambda extracts the text with Poppler's `pdftotext` instead of
-  making images, and saves it as `text/{fileId}.json`: a JSON list with one string per page. Line breaks
-  and repeated spaces become single spaces, as in the text pdf.js gives now, so a search still finds
-  words that were on two lines.
+- **Two folders and two lists** (decided 2026-12-28). A project's PDFs are kept apart by what they hold,
+  and the folder is what says which kind a PDF is:
+
+  | | Drawings | Specifications |
+  | --- | --- | --- |
+  | Folder in the project | `drawing-pdf/{fileId}.pdf` | `specification-pdf/{fileId}.pdf` |
+  | List of file IDs in `project.json` | `drawing-pdfs` | `specification-pdfs` |
+  | Get the list | `GET /v1/projects/{id}/drawing-pdfs` | `GET /v1/projects/{id}/specification-pdfs` |
+  | Get an upload link | `POST /v1/projects/{id}/drawing-pdfs` | `POST /v1/projects/{id}/specification-pdfs` |
+
+  - They replace the `pdf/` folder, the `pdfs` list and `POST /v1/projects/{id}/pdfs`. Each list works as
+    `pdfs` does now (Stage 17): IDs in the order the uploads arrived, a failed PDF's ID kept, and 500 if
+    the list is missing. A new project starts with both empty.
+  - Each `GET` returns `{"pdfs": [...]}`, with each file's ID, name, status and, if it failed, `error`; a
+    drawing also has its `images`. A PDF whose upload event hasn't been handled yet comes last.
+  - `GET /v1/projects/{id}` no longer lists PDFs. It still returns the project's name, times and data files.
+  - **The kind is also recorded in the PDF's S3 metadata**, as `x-amz-meta-kind`: `drawing` or
+    `specification` (decided 2026-12-28). The upload route sets it, and the presigned POST fixes it, as it
+    does the file name. It is a record only: the code goes by the folder, so the two can't disagree about
+    how a PDF is handled.
+  - **Existing projects on dev are deleted**, not moved to the new layout (decided 2026-12-28), so there is
+    no migration script. Test and prod don't exist yet.
+  - Both kinds keep their status in `images/{fileId}/status.json`, as now. A failed PDF that was deleted is
+    still known by the list its ID is in.
+- **Upload.** A specification is uploaded to the open project as a drawing is (Stage 12), with a link from
+  its own route. The SPA polls its list for its status, as for a drawing (Stage 17).
+  - **An upload is followed by its file ID**, which comes with its upload link, not by its place in the
+    list. A new file isn't in the list until S3 has it, so until then the last one is an older file, which
+    may have failed or be `ready`. This applies to drawings and specifications. A file ID that isn't in the
+    list yet is still being uploaded or waiting for its event.
+  - A drawing's file ID is saved in its draft before the file is sent, so a reload doesn't show an older
+    drawing's failure. If that file isn't in the list after a reload, its upload didn't finish, and the
+    user is asked for the same file again, as now.
+  - With no upload running, the specification page goes by the list, as below.
+  - **Limits** (decided 2026-12-28): at most 50 pages and 20 MB. A drawing's stay at 20 pages and 20 MB.
+  - **It needn't wait for the drawing** (decided 2026-12-28): it can be uploaded while the project's drawing
+    is still being uploaded or prepared. Neither upload stops the other.
+- **One specification for each project** (decided 2026-12-28). Uploading another replaces the one before.
+  - **The old one goes only when the new one is `ready`.** Until then both exist, and the page still offers
+    the old one. If the new one fails, in its upload or in processing, the old one stays as it was.
+  - **The server does the replacing**, so it finishes even if the tab is closed. After a specification's run
+    writes `ready`, it finds the last `ready` one in `specification-pdfs`, and deletes every one before it
+    that isn't still being processed, including any that failed: its PDF, status file and text, then its
+    entries and its ID in `project.json`. If two are uploaded at once, the later upload is kept, whichever
+    finishes first.
+  - If a run crashes while deleting, the old one can be left behind. The page still shows the new one,
+    because it uses the last `ready` one, and the next replacement or the project's delete removes the rest.
+  - A specification's PDF that arrives with no entry in `project.json` was sent with the link of one already
+    replaced. The run deletes it and stops, so it can't replace the newer one.
+  - The page's upload control is disabled while a specification is being uploaded or prepared, and enabled
+    again when it is `ready` or has failed, or the wait ends (3 minutes, as for a drawing).
+- **A specification can come first** (decided 2026-12-28). If no project is open, uploading one creates a
+  project named after the specification's file, without its extension (*Names the API accepts*, Stage 17).
+  - The open project's ID is kept in a new per-user entry in the browser, `takeoff_current_project`,
+    because there is no draft until there is a drawing. It is saved whenever a project is created, by a
+    drawing or a specification, before the upload starts. It is removed whenever the SPA deletes the project
+    (*Clear Draft*, a failure or a different drawing), and kept when a failed drawing's project is kept.
+  - The workspace then shows the project's name and asks for a drawing. The drawing chosen goes into that
+    project, with no "Discard the existing draft?" prompt, and the project keeps its name. The user can
+    rename it.
+  - If a drawing's project is still being created, the specification waits for it and doesn't create a second.
+  - A project with no drawing isn't an upload that didn't finish, unless it has a drawing's draft.
+- **Choosing a different drawing** still deletes the old project (Stage 17), and so its specification too,
+  until Stage 22. The prompt says so if the project has one.
+- ***Clear Draft* on the specification page does the same as in the workspace** (decided 2026-12-28). On
+  either page it deletes the project on the server, with its drawing and its specification, then the
+  draft with its markup, and stops any upload still running. That is accepted until Stage 22, from when
+  *Clear Draft* keeps the project and its PDFs. The specification page's button is enabled whenever a
+  project is open, not only when a specification is shown.
+- **Reading the text.** The processing Lambda extracts the text with Poppler's `pdftotext -raw`
+  instead of making images, and saves it as `text/{fileId}.json`: a JSON list with one string per page.
+  Line breaks and repeated spaces become single spaces, so a search still finds phrases that were on two
+  lines.
+  - **Why `-raw`:** without it, `pdftotext` drops a hyphen at the end of a line and joins the two parts,
+    so "low-" and "voltage" become "lowvoltage" (checked on 2026-12-28 with Poppler 25.03.0). With it,
+    the hyphen is kept ("low- voltage"). It also gives the text in the order the PDF holds it.
+- **Time limit: 1 minute** from the upload completing to `ready` or `failed` (NF-7, decided 2026-12-28). It is
+  shared out as a drawing's 2 minutes are (NF-4): 15 seconds for S3 to deliver the event, 10 for a cold
+  start, 5 of margin, and **30 for the run**. The Lambda's timeout stays at 90 seconds, because drawings use the
+  same Lambda, so the code limits a specification's run itself: it stops reading 20 seconds after the run
+  starts, which leaves 10 to write `failed` and clean up. On a PC, `pdftotext -raw` read the 20 most
+  complex sample drawings in 0.6 seconds (2026-12-28), so this should be plenty; the integration test
+  checks it on dev.
+- **Failure messages** name the right kind of file: "Preparing the specification failed." and "Preparing
+  the specification took too long." A drawing's messages don't change.
+- **When a PDF fails** (decided 2026-12-28), in its upload or in processing, the reason is shown. Its
+  project is kept only if it has something else to keep. A PDF that failed doesn't count below; one still
+  being uploaded or prepared does.
+  - **A drawing, in a project with a specification:** the project and its specification are kept. The
+    drawing's draft is deleted, and the user can choose another drawing, which goes into the same project.
+    The failed one stays in `drawing-pdfs`, so the workspace shows the drawing whose file ID is in the draft, not
+    the project's first.
+  - **A drawing, in a project with no specification:** the project is deleted, as now (Stage 17).
+  - **A first specification, in a project with a drawing:** the project is kept.
+  - **A first specification, in a project with nothing else:** the project is deleted.
+  - **Any later specification:** once one has been `ready`, the project is never deleted because another
+    fails, and the one before stays. The SPA gets the project's list before it deletes a project for a
+    failed specification. If it can't get the list, it deletes nothing.
+  - **The reason a specification failed** is shown on the specification page, after a reload too, until
+    another is uploaded or the project is deleted, with the working one still shown if there is one. It
+    needs nothing saved: the page shows the reason if the last file in `specification-pdfs` has failed. A
+    reason for an upload that never reached S3 isn't kept after a reload.
+  - **The server deletes the failed PDF**, of either kind, whatever the reason. Now it keeps one whose run
+    crashed or ran out of time. Nothing reads it again: there is no retry, and its name and the reason are
+    in `status.json`. Only the version that failed is deleted, never a newer upload to the same key, and it
+    can't be recovered.
 - **Showing it.** The SPA gets a short-lived link to the text from the API and downloads it. The page
-  lists the project's specifications, so one can be opened again without another upload. A
+  opens the project's specification by itself, without another upload. A
   specification with no text (a scan) shows the same message as now. Search, highlights and zoom are
   unchanged, and highlights are still not saved.
 - **Drawings and specifications are kept apart:** a specification is never offered as a drawing in the
-  workspace, nor a drawing on the specification page. A specification is a second PDF in the project's
-  `pdfs` list, so the workspace, which uses the first PDF (Stage 17), must use the first **drawing**.
-- **A specification can't be scanned for a legend.** The legend scan route (Stage 18) gives 400 for one,
-  before it renders or saves anything. The SPA never asks for this, because the workspace shows only
-  drawings.
-
-**Decisions for step 1** (record them in this stage before writing code):
-
-- **How a specification is marked.** Recommended: `kind` in the upload request, `drawing` (the default)
-  or `specification`, kept as the PDF's metadata (`x-amz-meta-kind`), which the presigned POST fixes as
-  it does the file name. The processing Lambda reads it with the PDF, and copies it into
-  `status.json`, so a failed file whose PDF was deleted keeps its kind. `GET /v1/projects/{id}` returns
-  it for each file. A PDF without it is a drawing.
-- **The page limit.** DA-6 allows 20 pages, but specifications are often longer, and extracting text is
-  much quicker than making images. Recommended: a higher limit for specifications, set from the time
-  measured on a long one; update DA-6 with it. The 20 MB limit stays.
-- **No project open.** Recommended: the specification page asks the user to upload a drawing first,
-  because the SPA uses one project at a time, made for its drawing (Stage 17).
-- **What *Clear Draft* does to specifications.** In the workspace it deletes the project (Stage 17), and
-  so its specifications too. Decide whether that is acceptable until Stage 22, which stops it.
+  workspace, nor a drawing on the specification page. The workspace asks only for the drawings, and uses
+  the one in the draft; the specification page asks only for the specifications.
+- **A specification can't be scanned for a legend.** The legend scan route (Stage 18) looks only in
+  `drawing-pdf/`, so it gives 404 for one, before it renders anything. The SPA never asks for
+  this, because the workspace shows only drawings.
 
 **Python files** (in `take-off-backend`)
 
-- `lambdas/common/keys.py`: `text_key(sub, project_id, file_id)`.
-- `lambdas/api/pdfs.py`: `kind` in the upload request (400 for any other value) and in the presigned
-  POST's fields and conditions.
-- `lambdas/common/project_store.py`: each file's `kind` in the project's details. Deleting a
-  project needs no change: it deletes every file `project.json` lists.
+- `lambdas/common/keys.py`: `text_key(sub, project_id, file_id)`; `drawing_pdf_key` and
+  `specification_pdf_key` in place of `pdf_key`; `parse_pdf_key` accepts either folder, and also gives the
+  kind.
+- `lambdas/common/project_file.py`: the two lists in place of `pdfs`, each kept as `pdfs` is now. A PDF's
+  folder decides which list its ID goes in.
+  It also gains a way to remove a replaced PDF: its entries and its ID, in one write.
+- `lambdas/common/project_store.py`: the list of each kind of PDF, and the project's details without
+  them. Deleting a project needs no change: it deletes every file `project.json` lists.
+- `lambdas/api/pdfs.py`: the two upload routes and the two list routes, in place of the one upload route.
+  Each upload route puts its `kind` in the presigned POST's fields and conditions.
+  `lambdas/api/projects.py`: `GET /v1/projects/{id}` without the PDFs.
+- `scripts/ops/user_projects.py`: shows drawings and specifications separately.
 - `lambdas/api/texts.py`: `GET /v1/projects/{id}/text/{fileId}` returns a 5-minute link to the text, as
   `images.py` does for images (Stage 16), with `Cache-Control: no-store`. 404 for another user's
   project, an invalid `fileId`, or no text file.
-- `lambdas/processing/render.py`: `extract_text(pdf, timeout)`, which runs `pdftotext` and returns one
-  string per page. `lambdas/processing/handler.py`: for a specification, checks its page limit, extracts
-  and saves the text, then writes `ready` with the page count. The text file is added to `project.json`
+- `lambdas/processing/render.py`: `extract_text(pdf, timeout)`, which runs `pdftotext -raw` and returns one
+  string per page. `lambdas/processing/handler.py`: for a specification (known from the
+  key's folder), checks its page limit (50; a drawing's stays 20), extracts
+  and saves the text, then writes `ready` with the page count, or `failed` with a specification's
+  message if it is still reading 20 seconds after the run started. A PDF of either kind that runs out of time is
+  deleted, as an unreadable one is now. After `ready`, it deletes the specifications this one replaces. The text file is added to `project.json`
   as `pending` before it is written and set to `ready` after, as the images are. On `failed`, or if the
   file was deleted meanwhile, the text and its entry are removed.
-- `lambdas/failure_handler/handler.py`: keeps `kind` in the `failed` status it writes, and takes over
+- `lambdas/failure_handler/handler.py`: writes the message for the PDF's kind, known from its
+  key's folder, and takes over
   and deletes the text file as it does the images. Whether the text exists comes from a listing, as for
-  images.
-- `lambdas/legend/handler.py` (Stage 18): reads the file's `kind` from its `status.json`, and gives 400
-  for a specification. A file without a `kind` is a drawing.
+  images. After writing `failed`, it also deletes the crashed run's version of the PDF, and removes the PDF
+  from `files` in `project.json` if no newer version is there. If the record names no version, it leaves
+  the PDF.
+- `lambdas/legend/handler.py` (Stage 18): always checks that the PDF is in `drawing-pdf/`, and gives 404 if
+  not. Now it checks only when there is no status file.
 - `scripts/dev/make_test_pdfs.py`: a specification fixture, longer than 20 pages, with known text on
-  each page.
+  each page. One page has a word split by a hyphen at the end of a line ("low-" then "voltage"). Also
+  one of 50 pages and one of 51.
 
-**AWS resources:** none new, but two roles change in `stacks/processing.py`, in this environment's
-bucket only:
+**AWS resources:** none new, but three roles change, in this environment's bucket only:
 
-- the processing Lambda may write and delete `users/*/projects/*/text/*`;
-- the failure handler may delete it.
+- the processing Lambda (`stacks/processing.py`) may write and delete `users/*/projects/*/text/*`;
+- the failure handler (`stacks/processing.py`) may delete it;
+- the failure handler may also delete a version of a PDF (`s3:DeleteObjectVersion`), as the processing
+  Lambda already can;
+- both have their access to `pdf/*` replaced by the same access to `drawing-pdf/*` and
+  `specification-pdf/*`;
+- the legend Lambda (`stacks/api.py`) has its read of `pdf/*` replaced by a read of `drawing-pdf/*`.
 
-Both need the delete, because either can finish a project's delete (AD-43). The API Lambda's access to
+The upload event needs no change: it matches any key under `users/` that ends in `.pdf`.
+
+The first two need the delete, because either can finish a project's delete (AD-43). The API Lambda's access to
 `users/*` already covers it.
 
 **SPA changes** (in the SPA repository)
 
-- `/specification`: uploads to the project, shows the waiting and failure states, lists the project's
-  specifications, and shows the text from the server.
-- The projects module (`src/lib/projects/`): `kind`, and the text link.
+- `/specification`: uploads to the project, shows the waiting and failure states, and shows the text of
+  the project's specification from the server.
+- The projects module (`src/lib/projects/`): the two lists, the two upload links, and the text link.
+- `src/lib/projects/upload.ts`: a drawing's upload and a specification's can run at once. Now there is one
+  upload at a time, tied to the drawing's draft, and starting another cancels it.
+- A PDF that fails (*When a PDF fails*, above): `giveUpDrawing` in the workspace's `+page.svelte` keeps a
+  project that has a specification, and the specification page keeps one that has a drawing
+  or an earlier specification that is `ready`.
+- *Clear Draft*: its code moves from the workspace's `+page.svelte` to a module that both pages use. It must
+  work for a project with no drawing: now the workspace's button is disabled without a drawing, and its
+  code does nothing without a drawing's draft. On both pages the button is enabled whenever a project is open.
+- `src/lib/persist.ts`: the drawing's file ID in the draft, and the new `takeoff_current_project` entry, in
+  the per-user storage.
+- `open-project.ts`, `migrate-dev-drafts.ts` and `src/lib/pdf/exportPdf.ts`: use the project's list of
+  drawings, and the one with the draft's file ID. Opening a project also gets the project itself, for its name; polling asks only for the
+  drawings.
 - `src/lib/pdf/extract-text.ts`: `extractPdfText` removed; `hasExtractableText` stays.
 - `package.json`: `pdfjs-dist` removed.
 - `docs/requirements.md` and `docs/validation-rules.md` (Specification Page), `README.md` and
@@ -5279,39 +5397,95 @@ Both need the delete, because either can finish a project's delete (AD-43). The 
 
 In this order:
 
-1. Check *How it works now* against the SPA's `main`. Settle the decisions and write them in this stage.
+1. Check *How it works now* against the SPA's `main`. Agree this stage before any code is written.
 2. `take-off-backend`: the changes above with their tests; `just check`; commit and push;
-   `just deploy dev`. Update `architecture/data-design.md` in `theserver` (the `text/` folder, `kind`,
-   the page limit and the new route).
+   `just deploy dev`. In `theserver`, update `architecture/data-design.md` (the `text/` folder, the two PDF
+   folders and lists, the PDFs' `kind` metadata, the page limits, the 1-minute
+   time limit and the routes), AD-43 (the two lists) and P-4 (a
+   specification's time limit) in `architecture/decisions.md` and, in `high-level-requirements.md`, DA-4 (at most one
+   specification in a project) and DA-6 (50 pages for a specification).
+   - **Then delete every project on dev**, for all its users, straight after the deploy. Look at what would
+     go first, by adding `--dryrun`:
+     `aws s3 rm s3://takeoff-dev-data-303770518256/users/ --recursive --profile takeoff`. Users' accounts
+     and approvals aren't in this bucket, so they stay. Work saved in a browser for a deleted project can't
+     be used again: the SPA says the project no longer exists, and *Clear Draft* removes the draft.
+   - Until step 3 is merged, the SPA on dev can't open or upload drawings, so have step 3's pull request
+     ready first.
+   - **Then `just integration dev`**, before step 3's pull request is merged, so that a fault in the back end
+     is found first.
 3. In the SPA repository, on a branch: the changes above and their tests. Open a pull request, which
    runs `check`, and merge it when it passes. The push to `main` deploys the SPA to dev.
-4. `just integration dev`, then the manual / sanity checks below.
+4. The manual / sanity checks below.
 
 **Automated tests**
 
+- **Existing tests that use the old folder, list or routes** are changed with the code:
+  - in `take-off-backend`, unit: `test_keys.py`, `test_project_file.py`, `test_projects.py`, `test_pdfs.py`,
+    `test_data_files.py`, `test_processing_handler.py`, `test_failure_handler.py`, `test_legend_handler.py`
+    and `test_user_projects.py`, and the infra tests of the three roles;
+  - integration: `test_pdf_upload.py`, `test_processing.py`, `test_processing_failure.py`, and any other that
+    uses their helpers;
+  - in the SPA: `src/lib/projects/testing.ts` (the stub of the API and S3 that the tests share),
+    `upload.test.ts`, and `specification-loading.test.ts`, which now stubs `extractPdfText`.
 - SPA unit tests (Vitest, run by `check`), with the API and S3 stubbed: a specification is uploaded with
-  its kind, and its text shown when `ready`; `failed` shows its reason; a specification with no text
-  shows the message; specifications aren't offered as drawings, nor drawings as specifications; no code
-  imports `pdfjs-dist`, and `package.json` doesn't list it.
-- Unit (`take-off-backend`): the upload's `kind` is in the presigned POST and the project's details, and
-  an unknown one gives 400; the processing Lambda writes a specification's text, one string per page
-  (an empty one for a page with no text), and no images; a drawing still gets images and no text; the
-  page limit of each kind; a crashed run leaves no text or entry; the text route's link and its 404s;
-  deleting its project deletes its text; a legend scan of a specification gives 400,
-  and one of a drawing, with or without a `kind`, still works.
-- Infra: the two roles have exactly the access above.
-- Integration (`take-off-backend`, `tests/integration/test_specification.py`): upload the specification
+  a link from its own route, and its text shown when `ready`; `failed` shows its reason; a specification
+  with no text shows the message; specifications aren't offered as drawings, nor drawings as specifications; a
+  specification uploaded while the drawing is uploading cancels nothing, and both finish; with no project
+  open, a specification creates one with its name, which is still open after a reload, and a drawing chosen
+  next goes into it without a prompt; one uploaded while the drawing's project is being created uses that
+  project; a failed drawing keeps a project with a specification, whose next drawing is then the one shown,
+  and deletes one without; a failed specification keeps a project with a drawing or an earlier
+  specification, or whose list can't be read, and its reason shows after
+  a reload and goes when another is uploaded; an earlier
+  specification is still shown when a later one fails, and is replaced when one is `ready`; one in a project with nothing else deletes the project; a PDF
+  that failed doesn't keep a project; *Clear Draft* on
+  either page deletes the project and the draft, and stops both uploads, and works on both for a project
+  with only a specification; a drawing or specification uploaded after one that failed, or a specification
+  after one that is `ready`, isn't taken for the older one while it is being sent, or, for a drawing, after a reload; a
+  project kept after its drawing failed is still open after a reload. An existing test
+  is removed: "only the specification reader imports pdfjs-dist", in `src/lib/pdf/render.test.ts`. No test
+  checks that pdf.js is absent.
+- Unit (`take-off-backend`): each upload route's link is for its own folder, and fixes its own `kind`
+  in the metadata; each PDF's ID goes in its
+  own list, in arrival order, and each list route returns only its own kind, including a failed PDF that
+  was deleted; a missing list gives 500; the
+  processing Lambda writes a specification's text, one string per page
+  (an empty one for a page with no text), and no images; a hyphen at the end of a line is kept; a
+  specification still being read 20 seconds after its run started is stopped and fails, though the Lambda
+  has time left, and a drawing isn't stopped then; a
+  specification that runs out of time, or whose run crashes, gets a specification's message, and a
+  drawing keeps its own; a drawing still gets images and no text; the
+  page limit of each kind (a specification of 50 pages is accepted and one of 51 fails, with the reason); a crashed run leaves no text or entry; a run
+  that crashes or runs out of time leaves no PDF, but a newer upload to the same key is kept; a
+  specification that is `ready` removes the one before and any that failed, with their IDs, entries and
+  files, and leaves the drawing alone; one that fails or crashes removes nothing else; of two processed at
+  once, the later upload is kept in either order; an upload with a replaced one's link is deleted; the text route's link and its 404s;
+  deleting its project deletes its text; a legend scan of a specification gives 404,
+  and one of a drawing still works.
+- Infra: the three roles have exactly the access above.
+- Integration (`take-off-backend`, `tests/integration/test_specification.py`): the 50-page fixture is
+  `ready` within 60 seconds of its upload (NF-7), and its time is logged. Upload the specification
   fixture; it reaches `ready`, and its text link returns each page's text, from the site's origin too;
-  the second test user gets 404; deleting the project leaves nothing under its `pdf/`, `images/` and
-  `text/` keys.
+  the page with the split word has "low- voltage", not "lowvoltage", which checks the deployed Lambda's
+  own Poppler (24.08.0), as the unit tests use the developer machine's;
+  the second test user gets 404; deleting the project leaves nothing under its
+  `drawing-pdf/`, `specification-pdf/`, `images/` and `text/` keys. With a drawing in the same project,
+  each list route returns only its own file, and each PDF's metadata has its `kind`. An upload with the
+  `kind` changed is refused by S3. A second specification replaces the first, and leaves none of its files;
+  a third, over 50 pages, fails and the second's text can still be downloaded.
 
 **Manual / sanity checks**
 
 - Open a real specification and compare it with the version before this stage: the words are the same,
   in much the same order (Poppler and pdf.js can order columns and tables differently), and a search
   finds the same phrases.
-- The browser's network panel shows no PDF downloaded, and no pdf.js file.
-- Reload, and open the specification again from the project's list, without another upload.
+- The browser's network panel shows no PDF downloaded.
+- Clear the draft, upload a specification, then a drawing: both are in one project, named after the
+  specification.
+- Reload: the specification opens again, without another upload. Upload another: it replaces the first.
+  Then upload a file that isn't a real PDF: the reason shows, and the second is still there.
+- After the deletion on dev, `just list-projects` shows no projects for a user who had some, and a new
+  project's PDFs are in `drawing-pdf/` and `specification-pdf/`.
 
 ---
 
@@ -5333,7 +5507,7 @@ run in GitHub Actions on every pull request.
 | 10 | Every `localStorage` key and IndexedDB database has the user's `sub` in its name, and old names are deleted at start-up |
 | 17 | *Upload PDF* creates a project and uploads the file to S3; the drawing is shown from SVG images that the server makes and the SPA downloads, once the PDF's status is `ready`. Drafts hold the project's ID instead of the PDF. *Clear Draft*, and choosing a different PDF, delete the project. Renaming the job renames the project |
 | 18 | *Scan legend* sends the legend boxes to the API, which returns each box's names; Tesseract.js is gone. The SPA still cuts the symbols from the drawn page. A re-scan replaces every scanned item, and its warning comes before the scan |
-| 19 | A specification is uploaded to the project, and its text comes from the server. pdf.js is gone |
+| 19 | A specification is uploaded to the project, replacing any it has, and its text comes from the server. Drawings and specifications have separate list and upload routes. pdf.js is gone |
 
 So `01-loading.test.ts` checks that the workspace is "reachable without signing in", and every other
 test that opens a page reaches only the sign-in page, or the error page when there is no
@@ -5634,11 +5808,13 @@ when its draft is cleared or replaced.
   longer exists (404), it is forgotten and the list is shown.
 - **Other browsers** (decided 2026-12-28): the list shows the user's projects on any browser they sign in
   on, and opening one loads its images, markup and Quote from the server.
-- **Uploading a PDF** always creates a new project, and leaves the others alone, so the "Discard the
-  existing draft?" prompt goes. Choosing the same PDF again also creates a new project.
-- **Clear Draft** (decided 2026-12-22 and 2026-12-28) deletes the open project's markup and its Quote,
+- **Uploading a drawing** creates a new project, and leaves the others alone, unless the open project has no
+  drawing yet: then it goes into that one (Stage 19). A specification goes into the open project,
+  replacing any it has, or a new one if none is open. So the "Discard the
+  existing draft?" prompt goes. Choosing the same drawing again also creates a new project.
+- **Clear Draft**, in the workspace and on the specification page (decided 2026-12-22 and 2026-12-28), deletes the open project's markup and its Quote,
   both in the browser and on the server, and closes the project. The project, its
-  name, its PDF and its images stay on the server, so opening it again, on any browser, shows
+  name, its PDFs (its specification too) and its images stay on the server, so opening it again, on any browser, shows
   the drawing with no markup and an empty Quote.
   - The server's copy is cleared first, by saving empty `takeoff` and `quote` files with the existing
     `PUT`, so the API doesn't change. If that fails, an error is shown and the browser's copy is kept.
@@ -5653,7 +5829,7 @@ when its draft is cleared or replaced.
     Stage 18 holds each legend symbol as a PNG;
   - `takeoff_table_v1` (the Quote) is kept per project, like its data file on the server
     (Stage 21);
-  - `takeoff_current_doc` holds the open project.
+  - `takeoff_current_doc` is replaced by `takeoff_current_project` (Stage 19), which holds the open project.
   - `/table` keeps saving to the project it opened with, even if another tab opens a different one.
   - Price lists, price memory and item types stay per user.
 - **The image cache** (AD-13) keeps several projects' images, and is no longer emptied when a project is
@@ -5696,7 +5872,7 @@ AWS account affecting each other (AD-14).
 
 - `infra/takeoff_infra/stacks/monitoring.py`: SNS alarm topic with an email subscription; alarms
   for API 5xx rate, Lambda errors and throttles, processing Lambda duration close to 80 seconds (when
-  it stops, Stage 14), total time from upload to status over 2 minutes (NF-4; a metric filter on the
+  it stops, Stage 14), total time from upload to status over 2 minutes for a drawing (NF-4) or 1 minute for a specification (NF-7; a metric filter on the
   processing Lambda's log), messages in the failure queue's DLQ; a daily check (a scheduled Lambda
   or a metric) for `project.json` entries left `pending` (AD-43), which block later writes of that
   file and keep a deleted project's `project.json` (decide then whether to expire them); log
@@ -5790,8 +5966,8 @@ AWS account affecting each other (AD-14).
   test, smoke for prod).
 - `infra/takeoff_infra/config.py`: final settings for test and prod (retain policies, no test
   client in prod). Custom domains and SES email come in Stage 25.
-- **`project.json`** (AD-43): projects in test and prod are created with one, and with its `pdfs` list
-  (Stage 17), so no migration is needed there.
+- **`project.json`** (AD-43): projects in test and prod are created with one, and with its two
+  lists of PDFs (Stage 19), so no migration is needed there.
 - **Temporary draft migration:** before the SPA is released to test or prod,
   `src/lib/projects/migrate-dev-drafts.ts` and its call have been removed (Stage 17's follow-up).
 
@@ -6081,8 +6257,8 @@ the assumption is given; confirm it, or change the plan. When a decision is made
   images, so the display format doesn't limit it. The legend symbols would be its templates, cut
   from the PDF with the row rectangles saved in the legend items (Stage 18).
 - **Deleting one PDF** from a project, in the API and the SPA (moved out of Stage 17 on 2026-12-22).
-  Until then only a whole project can be deleted. When `DELETE /v1/projects/{id}/pdfs/{fileId}` is
-  built, it must handle:
+  Until then only a whole project can be deleted. When `DELETE /v1/projects/{id}/drawing-pdfs/{fileId}`
+  (and the same for `specification-pdfs`, Stage 19) is built, it must handle:
   - **An upload link used again** in its 5 minutes after the PDF is deleted, and an upload whose event
     arrives after the delete. Today the processing Lambda would process the first, and set the PDF's
     entry back to `ready` for both. Recommended: mark the PDF's entry in `project.json` `deleted` before

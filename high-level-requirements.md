@@ -69,14 +69,17 @@ constraint affects which third-party software licences are acceptable.
 - **DA-4** Each project contains:
   - **PDF files** uploaded by the user: normally one or two, but the number isn't limited;
   - **image files** generated on the server: for each page an SVG and a small PNG preview (DA-7);
+  - a **text file** generated on the server from a specification PDF (DA-7);
   - two or three **JSON files** of structured data produced by the web app from user input.
 - **DA-5** Users can create projects, rename them, delete them (with all their files), and
   view their project list.
 - **DA-6** An uploaded PDF is at most **20 MB** and has at most **20 pages**.
-- **DA-7** The server generates the project's image files **from the uploaded PDF**: each page
-  of the PDF becomes **one SVG image** and **one PNG preview** (AD-41, AD-42).
-- **DA-8** The web app downloads the generated image files using **authenticated access**:
-  only the owner of a project can fetch its images.
+- **DA-7** The server generates files **from each uploaded PDF**:
+  - from a **drawing**, image files: each page becomes **one SVG image** and **one PNG preview**
+    (AD-41, AD-42);
+  - from a **specification**, **one JSON file** holding the text of every page, and no images.
+- **DA-8** The web app downloads the generated image and text files using **authenticated access**:
+  only the owner of a project can fetch them.
 
 ## 3. Non-functional requirements
 
@@ -102,7 +105,7 @@ constraint affects which third-party software licences are acceptable.
 
   The contents of `TakeoffAppPlatform` and of the pipeline roles' trust policies are kept as files in
   `take-off-backend`. (AD-17 in [`architecture/decisions.md`](architecture/decisions.md).)
-- **NF-4 Processing time:** images for an uploaded PDF are generated within **2 minutes**
+- **NF-4 Processing time (drawings):** images for an uploaded drawing PDF are generated within **2 minutes**
   of the upload completing.
 - **NF-5 Environments:** there are three separate environments: **dev**, **test** and
   **prod**. Each is deployed from the same infrastructure code, and has **separate resources, with
@@ -139,6 +142,8 @@ constraint affects which third-party software licences are acceptable.
   **No code of the running service runs in the cloud outside `eu-west-2`:** no CloudFront Functions and
   no Lambda@Edge; CloudFront checks the site's signed cookies itself. User data (accounts, projects, PDFs, images, JSON files, logs) is never stored outside
   `eu-west-2`. (AD-22 and AD-39 in [`architecture/decisions.md`](architecture/decisions.md).)
+- **NF-7 Processing time (specifications):** an uploaded specification PDF is processed within **1 minute**
+  of the upload completing: its text is ready, or it has failed with a reason.
 
 ## 4. Expected usage
 
