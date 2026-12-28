@@ -5188,7 +5188,15 @@ HTTP APIs, and `Takeoff-boundary` the reads. Each new resource is added to `test
 
 ## Stage 19: Read specifications on server
 
-**Status: not started.**
+**Status: in progress (2026-12-28).** Not deployed yet.
+
+- **Done:** step 1; the `take-off-backend` code and tests (commit `2c100c0`, pushed); `just check`;
+  and step 2's updates to `architecture/data-design.md`,
+  `architecture/decisions.md` and `high-level-requirements.md`.
+- **Still to do in step 2:** `just deploy dev`, deleting dev's projects, and `just integration dev`. The integration tests are written but haven't been
+  run, so the 1-minute limit (NF-7) and the hyphen check aren't yet proven on the Lambda.
+- **Next:** step 3's SPA changes, up to an open pull request, before the deploy. Then the rest of step 2,
+  the merge, and step 4's manual checks.
 
 **Goal:** specification PDFs are uploaded to the project and their text is read on the server, so no
 PDF is opened in the browser at all, and pdf.js is removed from the SPA.
@@ -5250,8 +5258,7 @@ spaces. Nothing is saved: a reload empties the page. There is no page limit.
     finishes first.
   - If a run crashes while deleting, the old one can be left behind. The page still shows the new one,
     because it uses the last `ready` one, and the next replacement or the project's delete removes the rest.
-  - A specification's PDF that arrives with no entry in `project.json` was sent with the link of one already
-    replaced. The run deletes it and stops, so it can't replace the newer one.
+  - A replaced one's upload link, used again, can't replace the newer one (*A link used again*, below).
   - The page's upload control is disabled while a specification is being uploaded or prepared, and enabled
     again when it is `ready` or has failed, or the wait ends (3 minutes, as for a drawing).
 - **A specification can come first** (decided 2026-12-28). If no project is open, uploading one creates a
@@ -5309,6 +5316,11 @@ spaces. Nothing is saved: a reload empties the page. There is no page limit.
     crashed or ran out of time. Nothing reads it again: there is no retry, and its name and the reason are
     in `status.json`. Only the version that failed is deleted, never a newer upload to the same key, and it
     can't be recovered.
+- **A link used again** (decided 2026-12-28). A PDF of either kind that arrives with no entry in
+  `project.json` was sent with the upload link of one that failed or, for a specification, was replaced. The
+  run deletes it and stops, and the status file and its reason stay as they were. Otherwise the PDF would be
+  left behind when the project is deleted, as a delete goes by the entries. So the SPA asks for a new link
+  for every upload, a retry included.
 - **Showing it.** The SPA gets a short-lived link to the text from the API and downloads it. The page
   opens the project's specification by itself, without another upload. A
   specification with no text (a scan) shows the same message as now. Search, highlights and zoom are
@@ -5378,7 +5390,8 @@ The first two need the delete, because either can finish a project's delete (AD-
   the project's specification from the server.
 - The projects module (`src/lib/projects/`): the two lists, the two upload links, and the text link.
 - `src/lib/projects/upload.ts`: a drawing's upload and a specification's can run at once. Now there is one
-  upload at a time, tied to the drawing's draft, and starting another cancels it.
+  upload at a time, tied to the drawing's draft, and starting another cancels it. Every upload, a
+  retry included, asks for a new link (*A link used again*, above).
 - A PDF that fails (*When a PDF fails*, above): `giveUpDrawing` in the workspace's `+page.svelte` keeps a
   project that has a specification, and the specification page keeps one that has a drawing
   or an earlier specification that is `ready`.
@@ -5459,7 +5472,8 @@ In this order:
   that crashes or runs out of time leaves no PDF, but a newer upload to the same key is kept; a
   specification that is `ready` removes the one before and any that failed, with their IDs, entries and
   files, and leaves the drawing alone; one that fails or crashes removes nothing else; of two processed at
-  once, the later upload is kept in either order; an upload with a replaced one's link is deleted; the text route's link and its 404s;
+  once, the later upload is kept in either order; an upload with a replaced one's link is deleted, and so is one
+  with the link of a failed PDF of either kind, whose reason stays; the text route's link and its 404s;
   deleting its project deletes its text; a legend scan of a specification gives 404,
   and one of a drawing still works.
 - Infra: the three roles have exactly the access above.

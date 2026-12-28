@@ -67,13 +67,15 @@ constraint affects which third-party software licences are acceptable.
   projects, each with a user-defined name and a system-generated ID. The ID determines the
   name of the S3 folder containing the files belonging to each project.
 - **DA-4** Each project contains:
-  - **PDF files** uploaded by the user: normally one or two, but the number isn't limited;
+  - **PDF files** uploaded by the user: **drawings**, normally one or two, though the number isn't limited,
+    and **at most one specification**: a new one replaces the one before once it has been processed;
   - **image files** generated on the server: for each page an SVG and a small PNG preview (DA-7);
   - a **text file** generated on the server from a specification PDF (DA-7);
   - two or three **JSON files** of structured data produced by the web app from user input.
 - **DA-5** Users can create projects, rename them, delete them (with all their files), and
   view their project list.
-- **DA-6** An uploaded PDF is at most **20 MB** and has at most **20 pages**.
+- **DA-6** An uploaded PDF is at most **20 MB**. A drawing has at most **20 pages**, and a specification at
+  most **50 pages**.
 - **DA-7** The server generates files **from each uploaded PDF**:
   - from a **drawing**, image files: each page becomes **one SVG image** and **one PNG preview**
     (AD-41, AD-42);
