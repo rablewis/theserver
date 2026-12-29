@@ -5188,15 +5188,12 @@ HTTP APIs, and `Takeoff-boundary` the reads. Each new resource is added to `test
 
 ## Stage 19: Read specifications on server
 
-**Status: in progress (2026-12-28).** Not deployed yet.
+**Status: complete** (2026-12-29). Deployed to dev (`take-off-backend` commit `2c100c0`; SPA pull request
+#306, merged as `3c8e69c`); `just integration dev`, the SPA's `check` and the manual / sanity checks pass.
 
-- **Done:** step 1; the `take-off-backend` code and tests (commit `2c100c0`, pushed); `just check`;
-  and step 2's updates to `architecture/data-design.md`,
-  `architecture/decisions.md` and `high-level-requirements.md`.
-- **Still to do in step 2:** `just deploy dev`, deleting dev's projects, and `just integration dev`. The integration tests are written but haven't been
-  run, so the 1-minute limit (NF-7) and the hyphen check aren't yet proven on the Lambda.
-- **Next:** step 3's SPA changes, up to an open pull request, before the deploy. Then the rest of step 2,
-  the merge, and step 4's manual checks.
+**Added after the stage** (2026-12-29; SPA pull request #307, merged as `194dd07`): the specification's text
+is cached in the browser, so it is downloaded once, not on every visit to the page (AD-13; *Showing it*,
+below).
 
 **Goal:** specification PDFs are uploaded to the project and their text is read on the server, so no
 PDF is opened in the browser at all, and pdf.js is removed from the SPA.
@@ -5321,7 +5318,16 @@ spaces. Nothing is saved: a reload empties the page. There is no page limit.
   run deletes it and stops, and the status file and its reason stay as they were. Otherwise the PDF would be
   left behind when the project is deleted, as a delete goes by the entries. So the SPA asks for a new link
   for every upload, a retry included.
-- **Showing it.** The SPA gets a short-lived link to the text from the API and downloads it. The page
+- **Showing it.** The SPA gets a short-lived link to the text from the API and downloads it.
+  - **It is downloaded once** (added after the stage). It is cached in IndexedDB with the page images
+    (`takeoff_images_db`, now version 2, in a new `texts` store), keyed by project and file ID, so
+    returning to the page or reloading it doesn't download it again. The page still asks for the list of
+    specifications each time, so that it notices a replacement or a failure.
+  - Only one text is kept: a new specification's replaces it. It is removed with the page images: when a
+    project is created or deleted, or if the browser's storage is full when a draft is saved. A cache
+    error is treated as "not cached".
+
+  The page
   opens the project's specification by itself, without another upload. A
   specification with no text (a scan) shows the same message as now. Search, highlights and zoom are
   unchanged, and highlights are still not saved.
@@ -5846,7 +5852,9 @@ when its draft is cleared or replaced.
   - `takeoff_current_doc` is replaced by `takeoff_current_project` (Stage 19), which holds the open project.
   - `/table` keeps saving to the project it opened with, even if another tab opens a different one.
   - Price lists, price memory and item types stay per user.
-- **The image cache** (AD-13) keeps several projects' images, and is no longer emptied when a project is
+- **The cache of images and text** (AD-13) keeps several projects' page images, and each one's specification
+  text (one text in all until this stage). A text is removed when its specification is replaced. The
+  cache is no longer emptied when a project is
   created. The oldest entries are removed if the browser runs short of space, and a project's entries
   when it is deleted. Legend symbols aren't in it: they are cut from the drawn page (Stage 18), and the
   copies in memory are kept by project and drawing.

@@ -403,6 +403,9 @@ A specification follows the same steps, with `specification-pdfs` and `specifica
 the processing Lambda writes `text/{fileId}.json`, and after `ready` it deletes the specification this one
 replaces. The app gets the text's URL from `GET /v1/projects/{id}/text/{fileId}`.
 
+The app keeps the images and the text it downloads in the browser (AD-13), and asks for a URL only for those
+it doesn't have. It still asks for the list of PDFs each time it opens a drawing or a specification.
+
 ### Delete a project
 
 The API Lambda removes the entry from `projects.json` first, so the project disappears from
