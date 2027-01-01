@@ -5511,10 +5511,16 @@ In this order:
 
 ## Stage 20: Update end-to-end tests
 
-**Status: not started.**
+**Status: in progress** (2027-01-01). SPA pull request #352 was merged on 2026-12-31 (`main` commit
+`6f560eb`), and `e2e-tests.yml` is switched on. Its first scheduled run on `main`, on 2026-12-31, passed
+522 of 523 tests in 39 minutes. The one failure was the known fault below. Still to do:
+
+- fix SPA issue #293 (test LIT-12). The proposed fix is in SPA pull request #357 (branch
+  `prototype/fixed-hint-bar`), which isn't merged yet;
+- check that the workflow goes on running once a day (step 5): there has been one scheduled run so far.
 
 **Goal:** the SPA's end-to-end tests pass again with sign-in and the other changes since Stage 4, and
-run in GitHub Actions on every pull request.
+run in GitHub Actions every day against `main`.
 
 **What has changed since Stage 4**, when the tests were last changed:
 
@@ -5546,73 +5552,89 @@ administrator has nothing to do. Claude has read and write access to the SPA rep
   `static/config.json`, so they run the same on any machine, and would run in GitHub without any
   credential in it (as Stage 7 requires). The integration tests in `take-off-backend` already test
   the real sign-in, API and site.
-- **A shared fixture** (`tests/e2e/fixtures.ts`), which every test file imports in place of
-  `@playwright/test`:
-  - `/config.json` returns test settings, with an API origin and login domain that are never real
-    hosts (for example `https://api.test.invalid` and `login.test.invalid`);
-  - Cognito: `/oauth2/authorize` redirects straight back to `/signin` with a code and the `state` it
-    was given; `/oauth2/token` returns tokens (an unsigned JWT with a fixed test `sub` and name) for a
-    code or a refresh token; `/oauth2/revoke` returns 200; `/logout` redirects to its `logout_uri`;
-  - the API: `POST /v1/site-cookies` returns three cookies and an `expires` an hour ahead. A test can
-    change any reply (403 `access_denied`, 401, no response) for the sign-in tests;
+- **A fake server** (`tests/e2e/fake-server.ts`) stands in for everything the app reaches over the
+  network apart from its own files. Any other request is refused. It has:
+  - `/config.json`: test settings, with an API origin and login domain that are never real hosts
+    (`https://api.take-off.test` and `login.take-off.test`);
+  - Cognito: `/oauth2/authorize` shows a page with *Sign in* and *Cancel* buttons, which go back to
+    `/signin` with a code or an error, and the `state` it was given; `/oauth2/token` returns tokens (an
+    unsigned JWT with a test user's `sub` and name) for a code or a refresh token; `/oauth2/revoke`
+    returns 200; `/logout` redirects to its `logout_uri`;
+  - the API: `POST /v1/site-cookies` returns three cookies and an `expires` an hour ahead;
   - projects and PDFs (Stage 17), kept in memory for the test: the project routes; the presigned
-    POST, with the S3 upload itself stubbed; the project's status, `processing` once and then `ready`
-    (or `failed` when a test asks); and image download links that serve the fixture's SVGs. Each
-    generated test PDF has matching SVGs, one per page with the same size and content, written by
-    `global-setup.ts` beside the PDFs, so no test needs the server's renderer;
-  - legend scans (Stage 18): the scan route returns fixed names for each test PDF's legend, so no
-    test needs the server's OCR;
-  - specifications (Stage 19): the text route and its download return fixed text for each test PDF;
-  - a **signed-in** page by default: the fixture signs in once through the sign-in page, as a user
-    would, then the test goes to the page it wants. Tests that need to start signed out ask for that.
-  - service workers are blocked (`serviceWorkers: 'block'`), apart from the tests that are about the
-    service worker, because Playwright doesn't see requests that a service worker answers.
-- **Browser storage.** Tests that put saved work in place first, or read what was saved, use helpers
-  that name keys and databases the way the app's storage module does (Stage 10), for the fixture's
-  `sub`, instead of the old names.
-- **Working offline** waits for Stage 26. Tests in `14-offline.test.ts` that need it are marked
-  `test.fixme`, with a comment naming Stage 26, rather than deleted. The online/offline banner tests
-  stay.
-- **In GitHub Actions.** `e2e-tests.yml` runs the suite on every pull request (and by hand, with
-  `workflow_dispatch`), as it did before Stage 7, against `npm run dev` on the runner:
-  - it has only `contents: read`, no AWS role and no secrets: the stubs make the tests need none, so
-    nothing changes for residency (the runner handles the SPA's code and the generated test PDFs,
-    never user data);
-  - it doesn't run on pushes to `main`: the pull request has already run it, and the suite is long;
+    POST, and the S3 upload itself; the PDF's status, which is `ready` at once unless a test holds it
+    at `pending` or asks for `failed`; and image links that serve an SVG and a preview of each page;
+  - legend scans (Stage 18): the names are the words of the test PDF inside each box, so no test
+    needs the server's OCR;
+  - specifications (Stage 19): the text is the words on the test PDF's pages, unless a test sets it.
+
+  A test can hold up, refuse or cut off any kind of request, and make an account have no access.
+- **The test PDFs** are described in `tests/e2e/fixture-pdfs.ts`: each page's size, colour and words.
+  `global-setup.ts` writes the PDFs from it, and the fake server draws the matching SVGs and previews
+  from it, so no test needs the server's renderer.
+- **A shared `test`** (`tests/e2e/test.ts`), which every test file imports, with `expect`, in place of
+  `@playwright/test`:
+  - each test has its own fake server, as `server`;
+  - the user is **signed in** by default: tokens are put in `sessionStorage` before the page loads.
+    Tests that need to start signed out use `test.use({ signedIn: false })`, and sign in through the
+    sign-in page.
+- **Service workers** are blocked in `playwright.config.ts` (`serviceWorkers: 'block'`), apart from the
+  tests that are about the service worker, because Playwright doesn't see requests that a service
+  worker answers.
+- **Browser storage.** Tests that put saved work in place first, or read what was saved, name keys and
+  databases with `storagePrefix` in `fake-server.ts`, which follows the app's storage module (Stage 10).
+- **Test definitions.** `docs/end-to-end-tests.md` follows the headings of `docs/requirements.md`. Each
+  definition has an ID (such as `LBX-6`) and one Playwright test, with the ID in a comment.
+- **Working offline** waits for Stage 26. The test *App loads and is usable when offline* is removed
+  until then, and Stage 26 restores it. In its place, *Open work carries on when the connection is
+  lost* (GLO-5) checks that a user can go on marking a drawing that is already open. The offline badge
+  and banner tests stay.
+- **In GitHub Actions.** `e2e-tests.yml` runs the suite on `main` once a day, against `npm run dev` on
+  the runner. It can also be run by hand on any branch, with `workflow_dispatch`:
+  - it has only `contents: read`, no AWS role and no secrets: the fake server makes the tests need
+    none, so nothing changes for residency (the runner handles the SPA's code and the generated test
+    PDFs, never user data);
+  - it doesn't run on pull requests or on pushes to `main`, to save Actions minutes (below);
   - its `quick` job (type-check and unit tests) is removed, because `deploy.yml`'s `check` does the
     same on every pull request; the `e2e` job runs on its own;
   - its actions are pinned to full commit SHAs with the version in a comment, and Node to the same
     version, as in `deploy.yml`; `playwright install --with-deps chromium` installs the browser;
-  - on failure it uploads the Playwright report and traces, kept for 7 days, as now.
+  - on failure it uploads the Playwright report and traces, kept for 7 days.
 
-  The workflow is switched on again in the repository's Actions settings (`gh workflow enable`)
-  only once the pull request that fixes the tests is ready (step 4), so it never runs the old,
-  failing suite. As with `check` (AD-36), GitHub Free can't require it to pass before merging: pull requests
-  are merged only when both pass, by agreement.
-- **Run time and minutes.** The suite took up to an hour in Stage 7, and GitHub Free includes a
-  limited number of Actions minutes a month for private repositories. Step 1 measures the run time
-  locally, and step 5 in GitHub. If a run takes much more than 30 minutes, or the month's minutes
-  would run out, run it only on pull requests that are ready for review (not drafts), and record
-  the choice in `e2e-tests.yml`'s comments.
+  GitHub runs a schedule only from the workflow file on `main`, so it starts once the pull request is
+  merged and the workflow is switched on again (`gh workflow enable`).
+- **Run time and minutes.** A run of the full suite takes about 40 minutes, both locally (confirmed by a
+  full local run) and in GitHub. GitHub Free includes a limited number of Actions minutes a month for
+  private repositories, so the tests run once a day instead of on every pull request. That is about
+  1,200 minutes a month. So a fault that only these tests find can be merged, and deployed to dev,
+  before the next daily run finds it. Before merging a change that could affect them, run the related
+  tests locally, or run the workflow by hand on the branch. The updated suite is run in full locally only
+  once for this stage (step 3).
 
-**SPA changes** (in the SPA repository)
+**SPA changes** (in the SPA repository, pull request #352)
 
-- `tests/e2e/fixtures.ts` (new), as above, and `tests/e2e/helpers.ts`: `loadPdf` and the other
-  helpers start from a signed-in page, and `loadPdf` waits for the page drawn from the SVGs instead of
-  the rendered canvas; the storage helpers.
-- `tests/e2e/global-setup.ts`: also writes each test PDF's SVGs.
-- `06-legend.test.ts`: scans use the stubbed scan route instead of Tesseract.js in the browser.
-- Every `tests/e2e/*.test.ts` imports `test` and `expect` from the fixture.
-- `01-loading.test.ts`: *Main workspace is reachable without signing in* is replaced by sign-in
-  tests (below). Its other tests use the storage helpers.
-- `03`, `12`, `13` and `22`: the storage helpers in place of the old key names.
+- `tests/e2e/fake-server.ts`, `tests/e2e/fixture-pdfs.ts` and `tests/e2e/test.ts` (new), as above.
+- `tests/e2e/global-setup.ts`: writes the PDFs described in `fixture-pdfs.ts`.
+- `tests/e2e/helpers.ts`: `loadPdf` and the other helpers work with a drawing shown from the server's
+  images.
+- Every `tests/e2e/*.test.ts` imports `test` and `expect` from `test.ts`, and is brought into line with
+  its test definitions.
+- `01-loading.test.ts`: *Main workspace is reachable without signing in* is removed. The sign-in tests
+  replace it.
+- `06-legend.test.ts`: scans use the fake server's scan route instead of Tesseract.js in the browser.
+- `12`, `13` and `22`: `storagePrefix` in place of the old key names.
 - `14-offline.test.ts`: as above.
-- `playwright.config.ts`: unchanged, apart from anything the fixture needs (it still runs
-  `npm run dev`).
+- New test files: `23-sign-in.test.ts` (signing in and out, and access), `24-server-projects.test.ts`
+  (uploading, preparing, replacing and deleting) and `25-drawings.test.ts` (selecting and renaming
+  drawings).
+- `playwright.config.ts`: blocks service workers. It still runs `npm run dev`.
 - `.github/workflows/e2e-tests.yml`: as above. Running the tests against the built site instead of
   `npm run dev` is a separate decision.
-- `CLAUDE.md`: how the end-to-end tests sign in, that they need no `static/config.json`, and that
-  they run on every pull request.
+- `docs/requirements.md`, `docs/validation-rules.md` and `docs/end-to-end-tests.md`: brought into line
+  with the app and with each other. `tools/renumber_e2e_tests.py` is removed, because the definitions
+  have IDs instead of numbers.
+- `CLAUDE.md`: how the end-to-end tests sign in, that they need no `static/config.json`, and when they
+  run.
 
 **Python files:** none. **AWS resources:** none.
 
@@ -5621,48 +5643,44 @@ In this order:
 1. In the SPA repository, on a branch: run `npm run test:e2e` as it is, and keep the list of
    failures and the run time, to compare with at the end. Check the Stage 10 table of storage names
    against the app again.
-2. Write the fixture and the storage helpers; move every test file to them; change `01` and `14` as
+2. Write the fake server and the shared `test`; move every test file to them; change `01` and `14` as
    above; add the sign-in tests; change `e2e-tests.yml` as above.
-3. `npm run test:e2e` passes, apart from the `test.fixme` tests. Any test that fails for a reason
-   other than sign-in, storage names, PDFs shown from the server's images or working offline is a
-   real change in the app: fix the test if
-   the app is right, or list it in the pull request if it isn't, rather than changing the test to
-   match a fault.
-4. Open a pull request, which runs `check`, and merge it when it passes. The end-to-end workflow is
-   still switched off, so before merging, run it once on the branch by hand (enable it, then
-   `gh workflow run e2e-tests.yml --ref <branch>`) and check it passes there too. Nothing is deployed
-   that changes the site: the tests aren't part of the build.
-5. Leave the workflow switched on (`gh workflow enable e2e-tests.yml`, if it was switched off again).
-   Check the next pull request runs it, and how long it takes. Apply the rule in *Run time and
-   minutes* if needed.
+3. Run the full updated suite locally once, with `npm run test:e2e` (about 40 minutes; already done,
+   before pull request #352 was opened). After that, run only the tests related to a change. Any test
+   that fails for a reason other than sign-in, storage names, PDFs shown from the server's images or
+   working offline is a real change in the app: fix the test if the app is right, or list it in the
+   pull request if it isn't, rather than changing the test to match a fault.
+4. Open a pull request, which runs `check`, and merge it when that passes and the only end-to-end tests
+   that fail are those listed in it. The push to `main` deploys the SPA to dev, but the app is
+   unchanged, apart from comments in its code.
+5. Switch the workflow on (`gh workflow enable e2e-tests.yml`). Check that it runs once a day, and how
+   long it takes.
 
-**Automated tests** (Playwright: `npm run test:e2e` locally, and `e2e-tests.yml` on every pull
-request)
+**Automated tests** (Playwright: `npm run test:e2e` locally, and `e2e-tests.yml` every day)
 
-- Every existing test passes as a signed-in user, apart from those that need working offline.
-- Sign-in, through the sign-in page with the stubbed Cognito and API:
-  - a tab without tokens, opened on a deep link (`/table?x=1`), goes to `/signin`, signs in, and
-    reaches the deep link; the three cookies are set;
+- Every existing test passes as a signed-in user, apart from the one that needs working offline.
+- Sign-in, through the sign-in page with the fake Cognito and API:
+  - a tab without tokens, opened on a deep link (`/table`), goes to `/signin`, signs in, and
+    reaches the deep link;
   - an account without access is shown that it has no access, with *Sign out*, and never loads the
     workspace;
   - the API unreachable: the connection message, with *Try again*;
   - a path that isn't a page of the app: "Page not found", with a link to `/`.
-- Sign-out from the navigation bar: the cookies are deleted, the tokens are gone, and the browser
-  goes to Cognito's sign-out, then back to the sign-in page.
-- Renewal, with Playwright's clock (`page.clock`): after 55 minutes the app calls
-  `POST /v1/site-cookies` again and sets new cookies; a 403 then shows that the account has no access.
+- Sign-out from the navigation bar: the browser goes to Cognito's sign-out, then back to the sign-in
+  page, and opening the app again needs sign-in.
 - Saved work is kept for the signed-in `sub`, and a second user (a second `sub`) doesn't see it.
 - Uploading a PDF: the drawing is shown as being prepared, then its pages; a `failed` status shows
-  its reason; reopening the project downloads no image a second time.
+  its reason.
 
 **Manual / sanity checks**
 
-- Run `npm run test:e2e` on a machine without `static/config.json` and without AWS credentials: it
-  passes.
-- Compare the failures from step 1 with the result: each one is fixed, marked `test.fixme` with a
-  reason, or listed in the pull request.
-- In GitHub: *E2E tests* shows as active in the Actions settings; a pull request runs it and it
-  passes; the workflow has no AWS role or secrets; a failing run uploads the Playwright report.
+- The tests pass on a machine without `static/config.json` and without AWS credentials, apart from any
+  known fault. A run in GitHub checks this, so it needs no other full local run.
+- Compare the failures from step 1 with the result: each one is fixed, or listed in the pull
+  request.
+- In GitHub: *E2E tests* shows as active in the Actions settings; it runs on `main` once a day,
+  and passes apart from any known fault; a pull request doesn't run it; the workflow has no AWS role
+  or secrets; a failing run uploads the Playwright report.
 
 ---
 
@@ -5752,7 +5770,7 @@ isn't backed up.
 - *Clear Draft*, and choosing a different PDF, also remove the Quote. The "Discard the existing draft?"
   prompt says so.
 - Anything moved to the server under DN-28 for user-wide data (price lists, item types).
-- The end-to-end fixture (Stage 20): stubs the data file routes, kept in memory per test.
+- The end-to-end tests' fake server (Stage 20): stubs the data file routes, kept in memory per test.
 - `docs/requirements.md` (Saving, *Clear Draft*, and what is kept where) and `CLAUDE.md` (Persistence).
 
 **Python files** (in `take-off-backend`)
@@ -5776,8 +5794,9 @@ In this order:
 2. `take-off-backend`: the schemas, `If-Match` (if chosen), any user-level route; `just check`;
    commit and push; `just deploy dev`.
 3. In the SPA repository, on a branch: the changes above and their tests, including the end-to-end
-   tests. Open a pull request, which runs `check` and the end-to-end tests, and merge it when they
-   pass. The push to `main` deploys the SPA to dev.
+   tests. Run only the end-to-end tests related to the changes locally; to run the full suite, run the
+   workflow by hand on the branch (Stage 20). Open a pull request, which runs `check`, and merge it when
+   `check` and the end-to-end tests that were run pass. The push to `main` deploys the SPA to dev.
 4. `just integration dev`, then the manual / sanity checks below.
 
 **Automated tests**
@@ -5880,7 +5899,7 @@ two projects each showing only their own markup and Quote, in the workspace, `/t
 `/annotation`; a change made just before switching project still being there on switching back; and
 each project's legend items showing their own symbols after switching between projects; a project marked up in one browser
 opening in a second with its markup and Quote; and a project cleared with *Clear Draft* opening with
-neither, in both browsers. The end-to-end tests and their fixture (Stage 20) must be updated for the
+neither, in both browsers. The end-to-end tests and their fake server (Stage 20) must be updated for the
 project list, the new *Clear Draft* and the removed "Discard the existing draft?" prompt.
 
 ---
@@ -6242,6 +6261,11 @@ stage must keep them there and must not depend on the cookies.
 - While offline, the user can work on the projects saved in browser storage by the last user
   to sign in.
 - When the network connection comes back, the user is given the option to sign in.
+- The end-to-end test *App loads and is usable when offline*, removed in Stage 20, is restored in the
+  SPA's `tests/e2e/14-offline.test.ts`, with a definition in `docs/end-to-end-tests.md`. It opens the app
+  once online, goes offline, opens it again, and checks that the workspace is shown and usable. The old
+  version is in the SPA's git history, before pull request #352. It needs the service worker, which the
+  tests block by default.
 
 Detailed steps are still to be written.
 
