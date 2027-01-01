@@ -71,7 +71,8 @@ constraint affects which third-party software licences are acceptable.
     and **at most one specification**: a new one replaces the one before once it has been processed;
   - **image files** generated on the server: for each page an SVG and a small PNG preview (DA-7);
   - a **text file** generated on the server from a specification PDF (DA-7);
-  - two or three **JSON files** of structured data produced by the web app from user input.
+  - **JSON files** of structured data produced by the web app from user input: a list of drawings, the markup
+    of each drawing, and the Quote (AD-47).
 - **DA-5** Users can create projects, rename them, delete them (with all their files), and
   view their project list.
 - **DA-6** An uploaded PDF is at most **20 MB**. A drawing has at most **20 pages**, and a specification at
@@ -171,7 +172,6 @@ decided, what it assumes until then, and lists the other open decisions: see
 | Question | Requirement | Plan | Needed by |
 | --- | --- | --- | --- |
 | Project name rules, and the maximum number of projects per user. | DA-3, DA-5 | DN-10 | Stage 9 |
-| Names and schemas of the JSON data files. | DA-4 | DN-11 | Stage 11 |
 | Cost targets. | | DN-15 | Stage 23 |
 | Log retention periods (the plan's assumption is in use from Stage 1). | NF-6 | DN-16 | Review in Stage 23 |
 | Availability targets, and backup and retention beyond 30-day S3 versioning and the users table's point-in-time recovery. | DA-1 | DN-17 | Stage 24 |

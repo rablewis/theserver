@@ -5684,20 +5684,31 @@ In this order:
 
 ---
 
-## Stage 21: Store all project data on the server
+## Stage 21: Store user data on the server
 
 **Status: not started.**
 
 **Goal:** everything a user enters for a project (legend, counts, measurements, areas, annotations,
 prices and the Quote) is saved on the server as the project's JSON data files, so it no longer
 depends on the browser's copy (AP-1, AP-2, DA-4). Opening a project on another browser waits for
-Stage 22's project list (decided 2026-12-28). Some data may stay only in the browser, and some may be
-kept both on the server and in the browser: which is still to be decided (DN-28).
+Stage 22's project list (decided 2026-12-28). The user's own data (price
+lists, remembered prices, consumer unit component prices, item types and recently chosen catalogue items)
+is also kept both on the server and in the browser (AD-46), so it is the same on any browser
+the user signs in on.
 
-**Before this stage:** Stage 20 is complete. Stage 11's API saves and returns a project's data files.
+**Before this stage:** Stages 17 to 19 are complete, and Stage 20's end-to-end tests and their workflow are
+on the SPA's `main` (they are, since 2026-12-31). The rest of Stage 20 can carry on alongside, but SPA pull
+request #357 should be merged before step 3, as it changes the workspace and the test helpers. Stage 11's API saves and returns a project's data files.
 The SPA still uses one project at a time, and deletes it, with its data files, when its draft is
 cleared or replaced (Stage 17); Stage 22 changes that. Claude has read and write access to the SPA
 repository.
+
+**SPA pull request #233** (price lists, remembered prices and component prices) stays open until this stage
+is complete (decided 2027-01-01). So this stage and its schemas follow the SPA's `main`, and this stage makes
+its own change to stop `/table` applying the price list on every load, which #233 also does. Afterwards
+#233 must be brought up to date with `main`: its prices are then saved through the user's own files and
+`quote`. The fields it adds can be optional ones, which the loose schemas allow. It also stops
+reading component prices saved under the old keys, which by then are on the server.
 
 **Where each kind of data is kept.** Each kind of data the SPA saves is kept in one of three ways:
 
@@ -5708,54 +5719,182 @@ repository.
   (Stage 26).
 - **Server only:** read from the server each time; the browser holds it only in memory.
 
-What the SPA keeps in the browser (from Stage 10's table, with the changes of Stage 17; check it
-again in step 1), and a proposal for each. The proposals are for DN-28, not decisions:
+What the SPA keeps in the browser (checked against its `main` at commit `4be8312` on 2027-01-01), and where each is kept from this stage (decided 2027-01-01, AD-46):
 
-| Data | Belongs to | Proposal |
+| Data | Belongs to | Where it is kept |
 | --- | --- | --- |
 | Drawings (names, scales), legend items and categories, marks, measurements, areas, annotations (the draft and `takeoff_state_v2`) | A project | Server and browser |
 | The Quote: cost rows, labour and material rates (`takeoff_table_v1`) | A project | Server and browser |
-| Which drawing is active, zoom and other view settings | A browser tab | Browser only |
+| Which drawing is active, the page shown, the mode, the selected item, zoom and other view settings | A browser tab | Browser only |
+| The project's name | A project | On the server already, with the project: not in the `takeoff` file |
+| Page images and specification text (`takeoff_images_db`) | A project | Browser only: copies of the server's files |
 | Which project was open last | A browser | Browser only |
-| Price lists and which is in use; remembered prices and whether that is on; consumer unit component prices | The user, across projects | To decide: browser only, or server and browser (a user's own data file, which needs a new route) |
-| Recently chosen catalogue items | The user | Browser only |
-| The user's own item types | The user, across projects | To decide, as price lists |
-| Imported supplier catalogues (read-only) | The browser | Browser only: the web app doesn't upload catalogues |
+| Price lists; remembered prices | The user, across projects | Server and browser, in `price-lists` and `prices` |
+| Which price list is in use | A project | Server and browser, as a project setting in the `quote` file |
+| The default price list, used for new projects | The user, across projects | Server and browser, in `settings` |
+| Whether remembering prices is on | The user, across projects | Server and browser, in `settings` |
+| Consumer unit component prices | The user, across projects | Server and browser, in `prices` |
+| Recently chosen catalogue items | The user, across projects | Server and browser, in `item-types` |
+| The user's own item types | The user, across projects | Server and browser, in `item-types` |
+| Imported supplier catalogues (read-only, `takeoff_catalogue_db`) | The browser | Browser only: no change for now |
 
 Anything kept in the browser, either way, is still kept per user (Stage 10).
 
 **How it works**
 
-- **The files.** A project's data is two or three JSON files (DA-4), for example `takeoff` (drawings
-  and their markup) and `quote` (the Quote), each at most 1 MB (AD-11). Step 1 fixes the names and
-  writes a JSON Schema for each into the API (Stage 11's `lambdas/api/schemas/`), replacing the
-  "valid JSON object" check. Step 1 also measures the files for a large real drawing, to check they
-  stay well under 1 MB.
+- **The files** (decided 2027-01-01, AD-47). A project has:
+  - `takeoff`: the list of drawings, with their names and scales, and the ID of the drawing PDF;
+  - `drawing-1` to `drawing-20`: one for each page of the PDF, by page number, with that drawing's legend
+    items and categories, marks, measurements, areas, annotations and legend boxes. A drawing with no
+    markup yet has no file;
+  - `quote`: the Quote, for all the drawings, and the price list in use.
+
+  A user has, outside any project:
+  - `settings`: the default price list, and whether remembering prices is on;
+  - `price-lists`: the price lists;
+  - `prices`: remembered prices and consumer unit component prices;
+  - `item-types`: the user's own item types, and recently chosen catalogue items.
+
+  Their schemas are written, in `lambdas/api/schemas/project/` (with one, `drawing`, for all the drawings'
+  files) and `lambdas/api/schemas/user/`, but the API doesn't use them until step 2, which also removes the
+  two placeholder schemas beside those folders.
+- **Sizes** (measured in step 1 with made-up projects in the SPA's own format; the owner's sample drawings have
+  roughly 100 to 130 symbols to count on a sheet). A drawing's file is 57 KB with 130 marks, and 88 KB with
+  300. `takeoff` is at most 4 KB, and `quote` is 9 KB for 1 sheet and 170 KB for 20. For a user with 40
+  price lists of 150 items and 1,000 item types, `price-lists` is 692 KB, `item-types` 407 KB and `prices`
+  152 KB. So every file is within AD-11's 1 MB limit, which stays. (With a project's markup in one file,
+  20 sheets took 1.1 to 1.8 MB.)
+- **Loading many files.** A project can have 22 files, and the API's throttling (AD-24) allows a burst of 10
+  requests and then 2 a second, for all users together. So two new routes return several files in one
+  answer, each with its name, ETag and contents: `GET /v1/projects/{id}/data` for a project, and
+  `GET /v1/data` for the user. A Lambda's answer can be at most 6 MB, so once 4 MB of files are in the
+  answer, the rest are only named, and the SPA gets each with its own `GET`.
+- **Files that belong together.** Each file is saved on its own. `takeoff` is saved before the first save of
+  any drawing's file, and each drawing's file holds its drawing's ID, so the SPA can tell if the two don't
+  match.
+- **The schemas are loose.** They are there to stop a fault in the SPA replacing good data with a broken
+  file, and to record the format, not to check every detail. Each one checks:
+  - that the main parts are there (`version`, and the main lists and objects);
+  - their types, and the types of the fields the SPA can't work without, such as IDs and coordinates.
+
+  Fields a schema doesn't name are allowed, at every level, so a small addition to the format isn't
+  refused and needs no change to the API. Schemas don't check whether values make sense together, such as
+  a mark whose legend item was deleted: the SPA must cope with that.
+- **View settings stay out of the files.** Today the active drawing, page number, mode and selected item
+  are saved with the markup. They move to a browser-only entry, so that switching drawing doesn't save
+  the project or conflict with another tab. `takeoff` also holds the ID of the project's drawing
+  PDF, which is now only in the draft, so a project can be opened without a draft.
+- **Changes of format.** Each file has a `version` number. It goes up only for a change that older code
+  can't read, not for a new optional field. The API accepts the current version and the one
+  before, as a tab opened before a deploy still saves the old one. The API is always deployed first. The
+  SPA converts an older file when it reads it, and asks the user to reload the page if a file is newer
+  than it knows.
+- **The user's own files** are `users/{sub}/data/{name}.json`, read and saved with `GET` and
+  `PUT /v1/data/{name}`. They have the same checks as a project's data files: a schema, at most 1 MB, and the
+  conflict check below. The SPA loads them after sign-in, before any page that uses item types is shown
+  (from the browser copy if the API can't be reached), and saves each in the same way as a project's files.
+  Deleting a project, *Clear Draft* and choosing a different PDF don't change them.
+- **Which price list is in use** is a setting of the project, not of the user as now. The `quote` file
+  holds the price list's ID; the list itself stays in `price-lists`. If the list has since been
+  deleted, the project is treated as having none in use, and the rates already in its Quote don't change.
+  *Clear Draft*, and choosing a different PDF, remove the setting with the Quote.
+- **Opening `/table` no longer applies the price list again.** Today it does on every load, overwriting
+  rates the user has edited, so opening a project would change its Quote. From this stage a list is applied
+  to the whole table only when the user chooses it, and otherwise only to rows that have never had rates.
+- **A Quote with no project.** `/table` can be used before anything is uploaded. Until a project is open, the
+  Quote and its price list are kept only in the browser. The first project created takes them, and they
+  are saved to the server then.
+- **The default price list** is a setting of the user: the ID of the price list a new project starts with.
+  - Whenever the user changes a project's price list, the default changes to the same one. That includes
+    *Save as New List*, which puts the new list in use, and choosing no price list, which leaves no
+    default.
+  - A new project copies the default when it is created. Changing the default later doesn't change any
+    other project.
+  - Opening a project doesn't change the default. Nor do *Clear Draft* and choosing a different PDF, so
+    the next project starts with the same price list.
+  - Deleting the default price list leaves no default, and new projects start with none in use.
 - **Saving.** The SPA saves a file a few seconds after the last change to it (it already saves to the
-  browser after 2 seconds), and when the tab is hidden or closed, with `keepalive`. Saves stay well
-  within the API's throttling (AD-24), and only files that changed are sent. The browser keeps the
-  latest copy, marked as saved or not, so nothing is lost if a save fails.
+  browser after 2 seconds), and when the tab is hidden or closed. Saves stay well within the API's
+  throttling (AD-24), only files that changed are sent, and a file is never sent while an earlier save of
+  it is still running. The browser keeps the latest copy, marked as saved or not, with the ETag of the
+  server's file it came from, so nothing is lost if a save fails.
+- **Closing the tab.** Browsers refuse a `keepalive` request with more than about 64 KB in its body (in
+  all such requests together), and a file can be up to 1 MB. So `keepalive` is used only for files that
+  fit. A larger one is sent without it, and may not arrive; the browser's unsaved copy is then sent
+  the next time the app is opened in that browser.
+- **Signing out.** *Sign out* sends any unsaved changes first, while the user's tokens still work, and waits
+  up to 5 seconds for them. If they can't be saved, the SPA says so, and the user chooses to sign out
+  anyway or stay. The browser's unsaved copy is kept either way, and is sent the next time the same user
+  opens the app in that browser.
+- **When the session ends by itself** (the user must sign in again, or has lost access), nothing can be
+  sent, as the API would refuse it. The latest changes are saved in the browser, as now
+  (`session/unsaved-work.ts`), from `/table` and `/annotation` too, and marked as unsaved. They are sent
+  after the next sign-in.
 - **When a save fails.** The SPA shows that changes aren't saved yet, and tries again (every 30
   seconds, and when the connection returns). 413 (too large) and 400 (refused by the schema) aren't
-  retried: they show an error, and the browser copy is kept. 503 (the project is busy, or another
-  save of the same file hasn't finished: `project.json`, AD-43) is retried like any failed save. A
+  retried: they show an error, and the browser copy is kept. 503 (`project.json` is busy on a
+  file's first save, or two saves reached S3 at once) is retried like any failed save. A
   refused account (403) is handled as in Stage 8.3.
-- **Two tabs or computers.** Two places editing the same project could overwrite each other's work.
-  Recommended (DN-28): the API's `PUT` takes `If-Match` with the file's ETag, as `projects.json`
-  does (AD-6), and answers 412 if the file has changed; the SPA then tells the user the project was
-  changed elsewhere and offers to reload it. Every save is also kept as an S3 version (AD-12).
-- **Opening a project** loads its files from the API. An unsaved browser copy that is newer than the
-  server's (changes made while the API couldn't be reached) is sent first.
+- **Two tabs or computers.** Two places editing the same project could overwrite each other's work. So
+  (AD-46) the API's `PUT` takes `If-Match` with the file's ETag, as `projects.json` does (AD-6), and
+  answers 412 if the file has changed or is gone. The first save of a file sends `If-None-Match: *`
+  instead, and gets 412 if the file exists, so two tabs can't both create it. A `PUT` with neither is
+  refused with 428. Every save is also kept as an S3 version (AD-12).
+- **After a 412** (decided 2027-01-01), the SPA reads the file again:
+  - the same as what it sent: an earlier try was saved, but its answer was lost. It counts as saved;
+  - no file (404): it is created again, unless the project is gone;
+  - a project's file that differs: the SPA says the project was changed elsewhere, and saves nothing more
+    to that file until the user chooses. It offers both *Use the other version*, which loads the
+    server's, and *Keep this version*, which overwrites it. Reloading alone would lose the unsaved work.
+    For a drawing's file, the message names the drawing, and the choice is for that drawing only;
+  - one of the user's own files: the SPA applies its own unsaved changes to the new copy and
+    saves again, without asking, because item types and recent choices are saved as the user works. So for
+    these files the browser keeps the unsaved changes themselves (what was set or deleted), not only the
+    result.
+- **Data files no longer use `pending`** (decided 2027-01-01). Today `PUT` sets the file's entry in
+  `project.json` to `pending` before writing and `ready` after (AD-43), so a save that stops part way blocks
+  every later save of that file, and stops a project delete from finishing. The conditions above now deal
+  with two saves at once, so for a project's data files `PUT` does this instead:
+  1. if the file has no entry in `project.json`, adds one as `ready`, before writing the file. Later saves
+     don't change `project.json`. A project that is deleted, or has no `project.json`, gives 404;
+  2. writes the file, with its condition;
+  3. reads `project.json` again. If the project is now deleted or gone, it deletes the file it wrote and
+     answers 404.
+
+  No file is missed: a project delete marks the project `deleted` before it deletes anything, so either the
+  delete removes the new file, or step 3 finds the mark and removes it. An entry whose first save failed
+  is harmless: reading the file gives 404, and deleting it does nothing. A data file's entry left `pending`
+  from before this stage is treated as `ready`. PDFs, images, texts and status files still use `pending`.
+  Accepted: if the Lambda stops between steps 2 and 3 while the project is being deleted, the file is left
+  behind.
+- **Opening a project** loads its files from the API. If the browser has unsaved changes (made while the
+  API couldn't be reached, or as the tab closed), they are sent first, with the ETag their copy came from.
+  If the server's file has changed since, this gives a 412, handled as above: neither version is
+  dropped without asking.
 - **Moving existing work.** The first time a project is opened after this stage, its markup and Quote
   from the browser are saved to the server, then used from there. Drafts
   saved before Stage 17 were moved to projects then.
+- **Moving the user's existing data.** The first time a browser loads the user's own files after this
+  stage, what it holds is added to the server's, as each browser may hold different data. This is done once
+  per browser, so something deleted later doesn't come back. The rules (decided 2027-01-01):
+  - price lists: keep them all (each has its own ID);
+  - remembered prices, component prices, and whether remembering prices is on: where both have a value,
+    keep the server's;
+  - item types: names must be unique, but each browser gave its own ID to the same name. Keep the server's,
+    and change the other ID to it in the browser's markup and recent choices before they are saved to
+    the server;
+  - recently chosen catalogue items: where both have the same item, add the counts and keep the later
+    date.
+- **The price list in use** in the browser becomes the setting of the project open at the time, when that
+  project's Quote is moved. It also becomes the default price list, unless the server already has one.
 - **Deleting a project** already deletes its data files (Stage 9), and the SPA removes its browser
   copy.
 - ***Clear Draft*, and choosing a different PDF, also remove the Quote** (decided 2026-12-28), in the
-  browser and on the server, so it can't be saved to the next project. Each still deletes the project on the server (Stage 17), which
-  deletes the server's Quote with the other data files; then it removes the draft and
-  `takeoff_table_v1` from the browser. If the project can't be deleted, an error is shown and
-  everything is kept, as now. Any save still waiting is cancelled first.
+  browser and on the server, so it can't be saved to the next project. Most of this is done already: each
+  deletes the project on the server (Stage 17), which deletes its data files too, and then
+  `clear-draft.ts` removes `takeoff_table_v1` from the browser. If the project can't be deleted, an error is
+  shown and everything is kept. This stage adds that any save still waiting is cancelled first, one
+  already running is waited for, and the browser's new copies are removed.
 
 **What this doesn't do.** Another browser can't open the project until Stage 22. Working offline still
 waits for Stage 26: the browser copy covers a short loss of connection, not working offline. Data that stays in the browser
@@ -5764,64 +5903,133 @@ isn't backed up.
 **SPA changes** (in the SPA repository)
 
 - A project data module: loads and saves the data files through the API client, with the browser
-  copy, the saved and unsaved state, and retries.
+  copy, its ETag, the saved and unsaved state, retries, and what happens after a 412.
+- Sign-out (`signOut` in `+layout.svelte`) saves to the server before `signOutOfSite` is called, and asks if
+  that fails. `/table` and `/annotation` register with `onStorageClosing`, as the workspace does.
+- The API client (`src/lib/auth/api.ts`) already retries 429 and 503, and gives a 412 as an `ApiError` with
+  its status. Saves go through it.
 - The workspace, `/table` and `/annotation`: read and write project data through it, not
-  `localStorage` or the draft directly; show when changes aren't saved.
-- *Clear Draft*, and choosing a different PDF, also remove the Quote. The "Discard the existing draft?"
-  prompt says so.
-- Anything moved to the server under DN-28 for user-wide data (price lists, item types).
-- The end-to-end tests' fake server (Stage 20): stubs the data file routes, kept in memory per test.
+  `localStorage` or the draft directly; show when changes aren't saved. So do `exportPdf.ts` and
+  `shared-drawing-selection.ts`, which read `takeoff_state_v2`.
+- View settings move out of the markup to a browser-only entry.
+- `/table` no longer applies the price list on every load.
+- A project can be opened with no draft in the browser, from `takeoff_current_project` and its data files.
+- The markup, held in flat lists for all the drawings, is split by drawing when it is saved (by `drawingId`
+  for legend items and categories, and by page number for the rest) and joined when it is loaded.
+- *Clear Draft*, and choosing a different PDF, cancel waiting saves and remove the new browser copies. The
+  "Discard the existing draft?" prompt says that the Quote is deleted too.
+- `price-lists.ts`, `price-memory.ts`, `componentPriceCatalogue.ts`, `suppliedItemTypes.ts` and
+  `catalogueSelectionHistory.ts`: read and write the user's own files through the same module, with
+  the browser copy, and move the browser's existing data to the server once.
+- Which price list is in use is read and saved with the project's Quote instead of
+  `takeoff_active_price_list_id`. Changing it also saves the default price list in `settings`, and a new project starts with the default.
+- The end-to-end tests' fake server (Stage 20): stubs the data file routes, the user's
+  own and the two that return several files included, kept in memory per test, with ETags, 412 and 428.
 - `docs/requirements.md` (Saving, *Clear Draft*, and what is kept where) and `CLAUDE.md` (Persistence).
 
 **Python files** (in `take-off-backend`)
 
-- `lambdas/api/schemas/`: a schema for each data file.
-- `lambdas/api/data_files.py`: `If-Match` and 412, if chosen; the response's `ETag`.
-- Any new kind of file in a project is added to its `project.json` as `pending` before it is written
+- `lambdas/api/schemas/`: a schema for each data file, including the user's own, for each version accepted.
+- The `jsonschema` library, added to the API Lambda's packages, as `load_schema` refuses any schema that
+  asks for more than a JSON object. The schemas don't use `additionalProperties: false`. Time the check on a 1 MB file.
+- `lambdas/api/data_files.py`: `If-Match`, `If-None-Match`, 412 and 428, passed to S3 as conditions of the
+  write itself, so nothing can change between a check and the write. S3's 412, and its 404 for a file
+  that is gone, give 412; its 409 (two writes at once) gives 503. `PUT` already returns the new `ETag`.
+- `lambdas/api/data_files.py` and `lambdas/common/project_file.py`: a project's data files are saved without
+  `pending`, as above, and a project delete treats a data file's old `pending` entry as `ready`. The
+  processing and failure-handler Lambdas use `project_file.py` too, so they are deployed again.
+- `lambdas/common/keys.py`: the keys of the user's own files.
+- Any new kind of file in a project, other than a data file, is added to its `project.json` as `pending` before it is written
   and set to `ready` after (AD-43), and its writer handles `ProjectDeleted` (404), `ProjectBusy` and
-  `ConflictingUpdate` (503). A user-level data file is outside any project, so this doesn't apply
-  to it.
-- A route for the user's own data file, if DN-28 keeps price lists or item types on the server.
-- `architecture/data-design.md` in `theserver`: the files and what they hold.
+  `ConflictingUpdate` (503). The user's own files are outside any project, so this doesn't apply
+  to them.
+- `GET` and `PUT` routes for the user's own files. The names allowed for them are separate from those for a
+  project's files.
+- The names `drawing-1` to `drawing-20`, all checked against the `drawing` schema; `drawing-0`, `drawing-01`
+  and `drawing-21` are refused (400).
+- `GET /v1/projects/{id}/data` and `GET /v1/data`, which read the files from S3 in parallel.
 
-**AWS resources:** none, unless a user-level data file is chosen, which adds an object under
-`users/{sub}/` that the API Lambda can already write.
+**AWS resources:** no new ones, but the API's CORS settings change (`infra/takeoff_infra/stacks/api.py`):
+`if-match` and `if-none-match` are added to the allowed request headers, and `etag` is exposed. Without
+them the browser blocks the saves and the SPA can't read the ETag, as the API is on another origin. The
+user's own files are objects under `users/{sub}/`, which the API Lambda can already write.
 
 In this order:
 
-1. Check the table above against the SPA's `main`. Settle DN-28 with the owner, and record it in
-   `architecture/decisions.md`. Fix the data file names and their schemas, and measure the files.
-2. `take-off-backend`: the schemas, `If-Match` (if chosen), any user-level route; `just check`;
-   commit and push; `just deploy dev`.
+1. Before writing code:
+   - Check the table above against the SPA's `main`. Done 2027-01-01.
+   - Fix the data file names, their schemas and their versions, and measure the files. Done 2027-01-01
+     (AD-47, which settles DN-11).
+2. `take-off-backend`: the schemas, the conditional saves without `pending`, the user-level
+   routes, the routes that return several files and the CORS settings; `just check`; commit and push; `just deploy dev`.
 3. In the SPA repository, on a branch: the changes above and their tests, including the end-to-end
    tests. Run only the end-to-end tests related to the changes locally; to run the full suite, run the
    workflow by hand on the branch (Stage 20). Open a pull request, which runs `check`, and merge it when
    `check` and the end-to-end tests that were run pass. The push to `main` deploys the SPA to dev.
 4. `just integration dev`, then the manual / sanity checks below.
+5. In `theserver`: update `architecture/data-design.md` (the files, their versions, the routes and
+   `project.json`) and AD-43 (data files don't use `pending`).
 
 **Automated tests**
 
-- Unit (`take-off-backend`): each schema accepts a real file from the SPA and refuses a broken one;
-  `If-Match` with an old ETag gives 412 (if chosen).
-- Integration: save and reload each data file for a project; a stale `If-Match` gives 412 (if
-  chosen); the second test user can't read or write them (as Stage 11).
+- Unit (`take-off-backend`): each schema accepts a real file from the SPA, and one with extra fields, and
+  refuses one with a main part missing or of the wrong type;
+  `If-Match` with an old ETag, or for a missing file, gives 412, as does `If-None-Match: *` for a file that
+  exists; neither header gives 428; after a 412 or an S3 error the next save works and the project can be
+  deleted; only a file's first save changes `project.json`; a project deleted before, during or just after a save
+  leaves no file behind, and the save gives 404; an old `pending` entry of a data file blocks neither a
+  save nor a delete; other files still use `pending`; the previous version of each file is accepted; only page
+  numbers 1 to 20 are accepted in a drawing's file name; the routes that return several files give each one's
+  ETag, and only name those past 4 MB.
+- Infrastructure: the API's CORS settings allow `if-match` and `if-none-match`, and expose `etag`.
+- Integration: save and reload each data file for a project; a stale `If-Match` gives 412, and
+  the next save with the new ETag works; a preflight from the site's origin allows the new headers; the
+  second test user can't read or write them (as Stage 11). The user's own files are
+  saved and reloaded, one by one and together, and the second test user gets their own, not the first user's. Stage 11's tests send
+  the new headers.
 - SPA unit tests: changes are saved after the delay and when the tab is hidden; only changed files
   are sent; a failed save keeps the browser copy, shows "not saved" and retries; 413 and 400 aren't
-  retried; 412 offers to reload; opening a project sends a newer unsaved copy first; existing browser
+  retried; a 412 whose file is the same as was sent counts as saved, and any other offers both versions;
+  opening a project sends unsaved changes first, and asks if the server's file has changed since;
+  `keepalive` is used only for files that fit; switching drawing, page or mode saves nothing to the server;
+  loading `/table` doesn't change edited rates; a Quote made with no project is saved to the first
+  project created; an older file is converted, and a newer one asks for a reload;
+  signing out sends unsaved changes first, and asks if they can't be saved in time; when the session ends,
+  each page's latest changes are kept in the browser as unsaved, and sent after the next sign-in; existing browser
   work is moved to the server once; *Clear Draft*, and choosing a different PDF, remove the
-  Quote and cancel a waiting save, and keep everything if the project can't be deleted.
+  Quote and cancel a waiting save, and keep everything if the project can't be deleted; they leave
+  the user's own data alone; a browser's existing user data is added to the server's once, and an item
+  type with the same name as one on the server takes the server's ID wherever it is used; the price list
+  in use is saved with the project, and a deleted list counts as none; changing it, to none too, changes
+  the default, but not other projects; opening a project doesn't change the default; a new project starts
+  with the default, or none if that was deleted; a 412 on
+  one of the user's own files keeps both changes; marking up one drawing saves only that drawing's file;
+  markup split by drawing and joined again is unchanged; a conflict on one drawing leaves the others alone.
 - End-to-end: with the browser's copy of the markup and Quote removed, reloading the project shows them
   from the server; after *Clear Draft*, or choosing a different PDF, the new project starts with an empty Quote; a failed save
-  shows "not saved", and the change is saved when the API answers again.
+  shows "not saved", and the change is saved when the API answers again; a change made just before *Sign out*
+  is on the server; with the browser's copy removed, the
+  user's own data is loaded from the server, and the project's price list is still in use; after *Clear Draft*, the new project
+  starts with the same price list.
 
 **Manual / sanity checks**
 
-- Mark up a drawing and fill in the Quote: both are in the project's data files in S3. *Clear Draft*
+- Save a price list, a remembered price and a component price, turn off remembering prices, add an item
+  with a new name and choose a catalogue item, then sign in on another browser: all are there. They
+  are still there after *Clear Draft*.
+- Choose a price list, then *Clear Draft* and upload a drawing: the new project has that price list in use.
+- Mark up a drawing and fill in the Quote: both are in the project's data files in S3,
+  with a file for each drawing marked up. *Clear Draft*
   removes them, and the next project's Quote is empty. The same goes for choosing a different PDF.
 - Make changes, stop the connection (developer tools, offline), make more, reconnect: they are saved
   without anything lost.
-- Edit the same project in two tabs: the second save is refused, and the tab offers to reload (if
-  `If-Match` was chosen).
+- Edit the same drawing in two tabs: the second save is refused, and the tab offers both versions. Edit
+  different drawings in two tabs: both are saved.
+- Make a change to a large project and close the tab at once: after opening the app again in that browser,
+  the change is there and is saved.
+- Make a change and sign out at once: it is in the project's data file in S3. Do it again with the connection
+  stopped: the SPA warns that the change isn't saved.
+- Edit a rate filled in by a price list, then reload `/table`: the edited rate is kept.
 - In S3, the project's data files match `data-design.md`, and earlier saves are kept as versions.
 - The SPA's existing features still work for a signed-in user (the list in Stage 7's checks, apart
   from working offline, which waits for Stage 26).
@@ -5855,8 +6063,9 @@ when its draft is cleared or replaced.
   both in the browser and on the server, and closes the project. The project, its
   name, its PDFs (its specification too) and its images stay on the server, so opening it again, on any browser, shows
   the drawing with no markup and an empty Quote.
-  - The server's copy is cleared first, by saving empty `takeoff` and `quote` files with the existing
-    `PUT`, so the API doesn't change. If that fails, an error is shown and the browser's copy is kept.
+  - The server's copy is cleared first, by saving empty `takeoff`, `quote` and drawings'
+    files (Stage 21), up to 22 of them. Step 1 decides whether to do this with the existing `PUT`, which the
+    API's throttling makes slow, or to add a route that clears them all. If that fails, an error is shown and the browser's copy is kept.
     Any save still waiting is cancelled first. Earlier saves stay as S3 versions (AD-12).
 - **Drafts** are keyed by project ID instead of the file's name, size and date.
 - **The other saved state.** Three `localStorage` entries hold one copy per user, so one project's work
@@ -5870,7 +6079,8 @@ when its draft is cleared or replaced.
     (Stage 21);
   - `takeoff_current_doc` is replaced by `takeoff_current_project` (Stage 19), which holds the open project.
   - `/table` keeps saving to the project it opened with, even if another tab opens a different one.
-  - Price lists, price memory and item types stay per user.
+  - Price lists, price memory, component prices, item types and recently chosen catalogue items stay per user. Which price list is in use is kept per project,
+    in its Quote, and a new project starts with the user's default price list (Stage 21).
 - **The cache of images and text** (AD-13) keeps several projects' page images, and each one's specification
   text (one text in all until this stage). A text is removed when its specification is replaced. The
   cache is no longer emptied when a project is
@@ -6280,7 +6490,6 @@ the assumption is given; confirm it, or change the plan. When a decision is made
 | --- | --- | --- | --- | --- |
 | DN-4 | **Domain names**: the prod domain, and a separate non-production domain for test (and later, if wanted, dev) | Stage 25 (register both before it starts) | Stages 1–24 use the CloudFront and Cognito default domains; Stage 25 adds `<domain>` for prod and `<nonprod-domain>` for test, as in its domain pattern. | Affects CORS origins, Cognito callback URLs, Google/Facebook redirect URLs, and SES (AD-27). Prod should open to users only after Stage 25, because the site origin changes. |
 | DN-10 | **Project name rules** and **maximum projects per user** | Stage 9 | 1–100 characters, any printable characters; no project limit. | A limit keeps `projects.json` small and fast to rewrite. |
-| DN-11 | **JSON data file names and schemas** | Stage 11 | Accept any JSON object up to 1 MB until schemas are supplied. | Must come from the front-end team. Without schemas the API checks only size and JSON syntax. |
 | DN-13 | **Lambda memory sizes** (P-4) | Stage 23 | 3,008 MB processing, rendering 2 pages at once (Stage 14.1; 2 GB until then), to become 6 GB and 3 pages at once when the account's Lambda memory quota (3,008 MB for now) is raised, 512 MB API, 256 MB failure handler, 3,008 MB legend scan (Stage 18; 1,769 MB was tried, and was about 45% slower for about 14% less cost). | Set from Power Tuning results; for the processing Lambda, the memory and the number of pages at once are tuned together. |
 | DN-14 | **Reserved concurrency** for dev and test | Stage 23 | e.g. 10 per Lambda in dev and test. | Protects prod in the shared account (AD-14). Too low a value makes integration tests slow or flaky. |
 | DN-15 | **Cost targets**, **budget alert amount** and **alarm recipients** | Stage 23 | None yet. | Cost targets are an open question in the requirements. |
@@ -6290,7 +6499,6 @@ the assumption is given; confirm it, or change the plan. When a decision is made
 | DN-19 | **Release process for the server side**: manual `just deploy` or a CI/CD pipeline, and how changes are promoted dev → test → prod. (The SPA has a pipeline from Stage 7; see DN-27.) | Stage 24 | Manual deploys from a developer machine. | A pipeline would run the infra and unit tests on every change and the integration suite before promotion. It would need far wider AWS permissions than the SPA's. |
 | DN-24 | **Prod access at launch**: invitation-only or open to anyone who signs up | Before prod launch | Invitation-only, with users approved by the administrator (Stage 6). | If many people are added, or by people without AWS access, an admin page would replace the script. |
 | DN-27 | **SPA releases to test and prod**: what starts them, and who approves prod | Stage 24 | test: by the pipeline, run by hand, promoting a build already deployed to dev. prod: by hand, with `just upload-site prod`. | On the Free plan a prod role would let anyone who can push to the SPA's `main` deploy to prod (AD-36). The Team plan could enforce approval on `main`, so two people agree to everything released from it. Required reviewers on an environment need a public repository on Free, Pro and Team. Reconsider before launch. |
-| DN-28 | **Where each kind of data is kept**: only in the browser, both on the server and in the browser, or only on the server; and how two places editing one project are handled | Stage 21 | Server and browser: project data (markup and the Quote). Browser only: view settings, the last project opened, recent catalogue choices and imported catalogues. Open: price lists, remembered prices, consumer unit prices and the user's own item types (user-wide, not per project), either browser only or server and browser. Conflicts: `If-Match` on data file saves, refusing a stale save. | Data kept only in the browser is lost if the browser's data is cleared, and isn't on other devices. A browser copy of server data shows it quickly and keeps unsaved changes, but must be kept in step with the server. User-wide data on the server needs a user-level data file and route. |
 
 ---
 
