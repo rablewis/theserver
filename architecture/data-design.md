@@ -3,13 +3,14 @@
 How project data is stored in S3 and authorised users in DynamoDB, and how the web app and server
 work with them. Covers requirements DA-1 to DA-8 and AZ-1 to AZ-5 in
 [`../high-level-requirements.md`](../high-level-requirements.md)
-and decisions AD-3, AD-6 to AD-12, AD-25, AD-32 to AD-35, AD-41 and AD-42 in [`decisions.md`](decisions.md).
+and decisions AD-3, AD-6 to AD-12, AD-25, AD-32 to AD-35, AD-41 to AD-43, AD-46 and AD-47 in [`decisions.md`](decisions.md).
 
 ## S3 layout (data bucket)
 
 ```text
 users/{sub}/
 ├── projects.json                        # project list: IDs, names and timestamps
+├── data/{name}.json                     # the user's own data files, at most 4
 └── projects/{projectId}/                # one folder per project
     ├── project.json                     # every file in the folder, with its status
     ├── drawing-pdf/{fileId}.pdf         # uploaded drawings, normally 1–2, not limited (≤ 20 MB each)
@@ -18,7 +19,7 @@ users/{sub}/
     ├── images/{fileId}/{n}.svg          # one SVG per drawing page (n = 1, 2, …), gzipped
     ├── images/{fileId}/{n}.png          # one 36 DPI PNG preview per page (AD-42)
     ├── text/{fileId}.json               # a specification's text: a JSON list, one string per page
-    └── data/{name}.json                 # 2–3 structured data files from the app
+    └── data/{name}.json                 # the project's data files from the app, at most 22
 ```
 
 - `{sub}` is the Cognito user ID, taken **only** from the verified JWT.
@@ -29,6 +30,8 @@ users/{sub}/
   `drawing` or `specification`), as a record only: the code goes by the PDF's folder.
 - Both kinds of PDF keep their status in `images/{fileId}/status.json`. A specification has no images, and a
   drawing no text file.
+
+- The names of the data files are under [JSON data files](#json-data-files).
 
 The two PDF folders and lists, the text file and their routes are from Stage 19.
 
@@ -142,16 +145,22 @@ delete removes exactly those files, including any written while it runs.
   that its reason can be shown. A specification that has been replaced (below) loses its ID and its entries
   in one write.
 - It is created, `ready` with no files and both lists empty, when the project is created.
-- **Before a file is written**, its entry is added as `pending` (or set to `pending` again if it is
-  there): by the API Lambda before it saves a data file, and before it gives an upload link for a
-  PDF; by the processing Lambda before it writes a status file and before it saves each page's SVG
-  and preview (one entry each) or a specification's text. If the project's `status` is
+- **A data file is never `pending`.** Its entry is added as `ready` before its first save, and later saves
+  don't change `project.json`. After each save the API Lambda reads `project.json`: if the project has been
+  deleted, it deletes the file it saved, follows the delete steps and answers 404. A delete marks the project
+  before it removes any file, so either the delete removes the file or the save finds the mark. If a first
+  save fails, the entry names a file that doesn't exist, which does no harm. An entry left `pending` from
+  before Stage 21 counts as `ready`.
+- **Before any other file is written**, its entry is added as `pending` (or set to `pending` again if it is
+  there): by the API Lambda before it gives an upload link for a PDF; by the processing Lambda before it
+  writes a status file and before it saves each page's SVG and preview (one entry each) or a
+  specification's text. If the project's `status` is
   `deleted`, nothing is added and the
   write is refused (404 from the API). If the entry is `pending` already (another write of the
-  same file hasn't finished), nothing is changed and the write is refused: the API answers 503,
-  and the processing Lambda (another run of the same file is saving it) waits and tries again a
+  same file hasn't finished), nothing is changed and the write is refused:
+  the processing Lambda (another run of the same file is saving it) waits and tries again a
   few times, then fails the run.
-- **After a file is written**, its entry is set to `ready`. A PDF's is set by the processing Lambda
+- **After one of these files is written**, its entry is set to `ready`. A PDF's is set by the processing Lambda
   when the upload's event arrives. This is done even if the project has become `deleted`; the
   writer then follows the delete steps, which delete its file. Only if `project.json` can't be
   updated (it kept changing, or it is gone) does the writer delete the file it wrote, leaving
@@ -171,6 +180,60 @@ delete removes exactly those files, including any written while it runs.
 Projects created before `project.json` was added are given one, listing the files already in their
 folders as `ready`, by a one-time script. Nothing adds a missing list of PDFs. The projects on dev from
 before the two lists (Stage 19) are deleted, not changed.
+
+## JSON data files
+
+What the user enters is kept in JSON data files (AD-46, AD-47). The server's copy is the real one; the web
+app also keeps a copy in the browser.
+
+| Whose | Name | Holds |
+| --- | --- | --- |
+| Project | `takeoff` | The list of drawings |
+| Project | `drawing-1` to `drawing-20` | One drawing's markup each, by page number: legend, marks, measurements, areas and annotations |
+| Project | `quote` | The Quote, and the ID of the price list in use |
+| User | `settings` | The default price list, and whether remembering prices is on |
+| User | `price-lists` | The user's price lists |
+| User | `prices` | Remembered prices, and consumer unit component prices |
+| User | `item-types` | The user's own item types, and recently chosen catalogue items |
+
+A project's files are in `users/{sub}/projects/{id}/data/`, and are deleted with the project. The user's own
+are in `users/{sub}/data/`, outside any project, so no `project.json` lists them. A file exists only once it
+has been saved.
+
+- **Format:** each file is a JSON object of at most 1 MB (AD-11) with a `version`, now 1, which goes up only
+  for a change that older code can't read. The API checks it against a JSON Schema, in `take-off-backend` in
+  `lambdas/api/schemas/`. The schemas are loose: other fields are allowed.
+- **Saving:** a `PUT` says which version of the file it replaces: `If-Match` with the file's ETag, or
+  `If-None-Match: *` for a file that doesn't exist yet. S3 checks the condition as it writes the file, so two
+  saves can't overwrite each other. The answer is 204 with the new ETag, or:
+
+  | Status | Reason |
+  | --- | --- |
+  | 400 | Unknown name, or the file isn't JSON or doesn't match its schema |
+  | 404 | No such project, or it was deleted during the save |
+  | 412 | The file has changed since it was read |
+  | 413 | Larger than 1 MB |
+  | 428 | Neither header was sent |
+  | 503 | Another save of the file, or a change to `project.json`, was in progress: try again |
+
+- **Loading:** one request returns all of a project's files, and another all of the user's, so that opening
+  a large project stays within the API's request limit (AD-24):
+
+  ```json
+  {"files": [{"name": "takeoff", "etag": "\"9b2c…\"", "content": {"version": 1}}]}
+  ```
+
+  A Lambda's answer can be at most 6 MB, so once the contents reach 4 MB the remaining files have only a
+  `name`, and each is read on its own.
+
+**In the web app:**
+
+- The files are loaded before any page is shown. Pages then work with the browser's copy, and each changed
+  file is saved 2 seconds after the last change, when the tab is hidden or closed, and before signing out.
+- Changes that couldn't be saved stay in the browser, and are sent when the connection returns or the app is
+  next opened there.
+- After a 412 for a project's file, the user chooses which version to keep. The user's own files are
+  combined, entry by entry, without asking.
 
 ## One specification per project
 
@@ -324,7 +387,7 @@ of its data files:
   "name": "Smith Street extension",
   "createdAt": "2026-11-08T10:15:00Z",
   "updatedAt": "2026-11-08T10:20:00Z",
-  "data": ["measurements", "settings"]
+  "data": ["drawing-1", "quote", "takeoff"]
 }
 ```
 
@@ -333,10 +396,10 @@ The values can be put straight into the API's paths:
 - `images` holds page numbers, in numeric order, for `{n}` in `/images/{fileId}/{n}`. Once `status` is
   `ready` it holds every page, so its length is the PDF's page count. While `status` is `processing`
   it holds only the pages saved so far, so it must not be used as the page count;
-- `data` holds names without `.json`, for `{name}` in `/data/{name}`. A name is 1–64 characters of
-  `a-z`, `0-9` and `-`. `.json` is added only in the S3 key.
+- `data` holds names without `.json`, for `{name}` in `/data/{name}`. `.json` is added only in the S3
+  key.
 
-A project holds only a handful of files, so one listing call for each is enough.
+A project normally has far fewer than 1,000 files, the most one listing call returns, so one call is enough.
 
 ## Main flows
 
@@ -444,5 +507,9 @@ Every route needs a valid access token (401 otherwise) and an authorised user (4
 | `GET /v1/projects/{id}/images/{fileId}/{n}` | Get short-lived download URLs for a page's SVG and its preview. |
 | `GET /v1/projects/{id}/text/{fileId}` | Get a short-lived download URL for a specification's text. |
 | `POST /v1/projects/{id}/files/{fileId}/legend-scan` | Read the names in up to 5 legend boxes on a page (the `legend` Lambda, AD-45). Saves nothing. 404 for a specification; 409 with the code `data_conflict` if the file isn't `ready`; 504 with the code `timeout` if it takes too long. |
-| `GET /v1/projects/{id}/data/{name}` | Read a JSON data file. |
-| `PUT /v1/projects/{id}/data/{name}` | Save a JSON data file (validated on the server, at most 1 MB). |
+| `GET /v1/projects/{id}/data` | Read all of a project's JSON data files. |
+| `GET /v1/projects/{id}/data/{name}` | Read one of them. |
+| `PUT /v1/projects/{id}/data/{name}` | Save one, with `If-Match` or `If-None-Match: *` ([JSON data files](#json-data-files)). |
+| `GET /v1/data` | Read all of the user's own JSON data files. |
+| `GET /v1/data/{name}` | Read one of them. |
+| `PUT /v1/data/{name}` | Save one, in the same way as a project's. |

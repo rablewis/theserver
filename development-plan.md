@@ -5686,18 +5686,19 @@ In this order:
 
 ## Stage 21: Store user data on the server
 
-**Status: in progress** (2027-01-02). Steps 1 and 2 are done:
+**Status: in progress** (2027-01-02). The code is finished and on dev. Only the manual / sanity checks
+(step 4) are still to do. Done:
 
 - **Step 1:** the data files' names and schemas are decided (AD-46 and AD-47).
-- **Step 2:** the backend is deployed to dev (`take-off-backend` commit `a78cfc9`). `just check` passes, and so
-  do the integration tests against dev. One of them, for a crashed processing run, failed once because it
-  didn't wait for the page images to be deleted; commit `7961650` fixes the test.
-
-Still to do:
-
-- step 3, the SPA's changes. SPA pull request #357 should be merged first, and is still open;
-- step 4, the integration tests again and the manual checks;
-- step 5, the architecture documents.
+- **Step 2:** the backend is deployed to dev (`take-off-backend` commit `a78cfc9`). `just check` passes.
+- **Step 3:** the SPA's changes are merged to `main` and deployed to dev: pull requests #360 (storage formats)
+  and #362 (saving on the server). The unit tests, type check and build pass in the pipeline, and the 338
+  end-to-end tests in the 17 related files passed before the merge. Pull request #357 wasn't merged first,
+  and is still open.
+- **Step 4, integration tests:** they pass against dev. They were run after step 2, and the API hasn't
+  changed since. One of them, for a crashed processing run, failed once because it didn't wait for the page
+  images to be deleted; commit `7961650` fixes the test.
+- **Step 5:** `architecture/data-design.md` and AD-43 describe the data files as they are now.
 
 **Goal:** everything a user enters for a project (legend, counts, measurements, areas, annotations,
 prices and the Quote) is saved on the server as the project's JSON data files, so it no longer
