@@ -5686,7 +5686,18 @@ In this order:
 
 ## Stage 21: Store user data on the server
 
-**Status: not started.**
+**Status: in progress** (2027-01-02). Steps 1 and 2 are done:
+
+- **Step 1:** the data files' names and schemas are decided (AD-46 and AD-47).
+- **Step 2:** the backend is deployed to dev (`take-off-backend` commit `a78cfc9`). `just check` passes, and so
+  do the integration tests against dev. One of them, for a crashed processing run, failed once because it
+  didn't wait for the page images to be deleted; commit `7961650` fixes the test.
+
+Still to do:
+
+- step 3, the SPA's changes. SPA pull request #357 should be merged first, and is still open;
+- step 4, the integration tests again and the manual checks;
+- step 5, the architecture documents.
 
 **Goal:** everything a user enters for a project (legend, counts, measurements, areas, annotations,
 prices and the Quote) is saved on the server as the project's JSON data files, so it no longer
@@ -5758,8 +5769,11 @@ Anything kept in the browser, either way, is still kept per user (Stage 10).
   Their schemas are written, in `lambdas/api/schemas/project/` (with one, `drawing`, for all the drawings'
   files) and `lambdas/api/schemas/user/`, but the API doesn't use them until step 2, which also removes the
   two placeholder schemas beside those folders.
+- **Several files in one answer** look like this, with a project's drawings in page order. A file that is only
+  named has no `etag` or `content`:
+  `{"files": [{"name": "drawing-1", "etag": "\"…\"", "content": {…}}, {"name": "drawing-2"}]}`
 - **Sizes** (measured in step 1 with made-up projects in the SPA's own format; the owner's sample drawings have
-  roughly 100 to 130 symbols to count on a sheet). A drawing's file is 57 KB with 130 marks, and 88 KB with
+  roughly 100 to 130 symbols to count on a sheet). A drawing's file is 49 KB with 130 marks, and 74 KB with
   300. `takeoff` is at most 4 KB, and `quote` is 9 KB for 1 sheet and 170 KB for 20. For a user with 40
   price lists of 150 items and 1,000 item types, `price-lists` is 692 KB, `item-types` 407 KB and `prices`
   152 KB. So every file is within AD-11's 1 MB limit, which stays. (With a project's markup in one file,
@@ -5912,10 +5926,25 @@ isn't backed up.
   `localStorage` or the draft directly; show when changes aren't saved. So do `exportPdf.ts` and
   `shared-drawing-selection.ts`, which read `takeoff_state_v2`.
 - View settings move out of the markup to a browser-only entry.
+- A count mark's position is a `point` (`x` and `y`), not a `rect` whose width and height are always 0
+  (decided 2027-01-01). `Mark` in `types.ts` changes, with the code that makes, draws, exports and counts
+  marks. Marks already in the browser are converted when they are loaded, to the centre of their `rect`.
 - `/table` no longer applies the price list on every load.
 - A project can be opened with no draft in the browser, from `takeoff_current_project` and its data files.
 - The markup, held in flat lists for all the drawings, is split by drawing when it is saved (by `drawingId`
-  for legend items and categories, and by page number for the rest) and joined when it is loaded.
+  for legend items and categories, and by page number for the rest) and joined when it is loaded. In a
+  drawing's file, its items have no `pageNumber` or `drawingId` of their own (decided 2027-01-01), so the file
+  can't contradict itself: they are left out when it is saved, and added when it is loaded, from the file's
+  name and its `drawingId`. The rest of the SPA's code still uses them.
+- In the same way, a measurement's `pixelDistance` and an area's `pixelArea` are not in the file (decided
+  2027-01-01). They are calculated from the points when it is loaded, with the same functions as when the
+  line or area is drawn.
+- Rates (`labour`, `material` and `rateOverride`) are numbers in `prices`, `price-lists` and `quote`, or
+  `null` if none was entered (decided 2027-01-01). So are a Quote row's `materialMarkup` and a manual row's
+  `qty`. `null` and 0 differ: a rate override of 0 makes the row free. The SPA holds them all as the text
+  typed, so it converts them when it saves and loads these files, and when it moves the browser's existing
+  data. Blank text, or text that isn't a number, becomes `null`. So `12.50` is shown as `12.5` after a reload,
+  unless the input boxes are changed to show two decimal places.
 - *Clear Draft*, and choosing a different PDF, cancel waiting saves and remove the new browser copies. The
   "Discard the existing draft?" prompt says that the Quote is deleted too.
 - `price-lists.ts`, `price-memory.ts`, `componentPriceCatalogue.ts`, `suppliedItemTypes.ts` and
@@ -5987,24 +6016,25 @@ In this order:
   second test user can't read or write them (as Stage 11). The user's own files are
   saved and reloaded, one by one and together, and the second test user gets their own, not the first user's. Stage 11's tests send
   the new headers.
-- SPA unit tests: changes are saved after the delay and when the tab is hidden; only changed files
-  are sent; a failed save keeps the browser copy, shows "not saved" and retries; 413 and 400 aren't
-  retried; a 412 whose file is the same as was sent counts as saved, and any other offers both versions;
-  opening a project sends unsaved changes first, and asks if the server's file has changed since;
-  `keepalive` is used only for files that fit; switching drawing, page or mode saves nothing to the server;
-  loading `/table` doesn't change edited rates; a Quote made with no project is saved to the first
-  project created; an older file is converted, and a newer one asks for a reload;
-  signing out sends unsaved changes first, and asks if they can't be saved in time; when the session ends,
-  each page's latest changes are kept in the browser as unsaved, and sent after the next sign-in; existing browser
-  work is moved to the server once; *Clear Draft*, and choosing a different PDF, remove the
-  Quote and cancel a waiting save, and keep everything if the project can't be deleted; they leave
-  the user's own data alone; a browser's existing user data is added to the server's once, and an item
-  type with the same name as one on the server takes the server's ID wherever it is used; the price list
-  in use is saved with the project, and a deleted list counts as none; changing it, to none too, changes
-  the default, but not other projects; opening a project doesn't change the default; a new project starts
-  with the default, or none if that was deleted; a 412 on
-  one of the user's own files keeps both changes; marking up one drawing saves only that drawing's file;
-  markup split by drawing and joined again is unchanged; a conflict on one drawing leaves the others alone.
+- SPA unit tests: changes are saved after the delay and when the tab is hidden; only changed files are sent; a
+  failed save keeps the browser copy, shows "not saved" and retries; 413 and 400 aren't retried; a 412 whose
+  file is the same as was sent counts as saved, and any other offers both versions; opening a project sends
+  unsaved changes first, and asks if the server's file has changed since; `keepalive` is used only for files
+  that fit; switching drawing, page or mode saves nothing to the server; loading `/table` doesn't change
+  edited rates; a Quote made with no project is saved to the first project created; an older file is
+  converted, and a newer one asks for a reload; signing out sends unsaved changes first, and asks if they
+  can't be saved in time; when the session ends, each page's latest changes are kept in the browser as
+  unsaved, and sent after the next sign-in; existing browser work is moved to the server once; *Clear Draft*,
+  and choosing a different PDF, remove the Quote and cancel a waiting save, and keep everything if the project
+  can't be deleted; they leave the user's own data alone; a browser's existing user data is added to the
+  server's once, and an item type with the same name as one on the server takes the server's ID wherever it is
+  used; the price list in use is saved with the project, and a deleted list counts as none; changing it, to
+  none too, changes the default, but not other projects; opening a project doesn't change the default; a new
+  project starts with the default, or none if that was deleted; a 412 on one of the user's own files keeps
+  both changes; marking up one drawing saves only that drawing's file; markup split by drawing and joined
+  again is unchanged, though the files have no `pageNumber`, `drawingId`, `pixelDistance` or `pixelArea` on
+  their items; a mark saved with a `rect` gets its `point`; rates, markups and quantities are saved as
+  numbers, with a blank one as `null` and a 0 kept as 0; a conflict on one drawing leaves the others alone.
 - End-to-end: with the browser's copy of the markup and Quote removed, reloading the project shows them
   from the server; after *Clear Draft*, or choosing a different PDF, the new project starts with an empty Quote; a failed save
   shows "not saved", and the change is saved when the API answers again; a change made just before *Sign out*
